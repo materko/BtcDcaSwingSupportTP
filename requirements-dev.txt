@@ -1,0 +1,7 @@
+# Development-only dependencies.
+# Installed into the local venv AND into the Docker image (see Dockerfile),
+# so `make test` and `make docker-test` behave identically.
+pytest>=8.0
+pytest-cov>=5.0
+ruff>=0.6
+black>=24.0

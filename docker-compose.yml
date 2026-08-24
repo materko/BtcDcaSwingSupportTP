@@ -1,0 +1,61 @@
+name: btcdca
+
+# Secrets come from .env (copy .env.example). Freqtrade reads the
+# FREQTRADE__SECTION__KEY environment variables and overrides config.json,
+# so no API key ever has to be written into a committed file.
+
+x-freqtrade-common: &freqtrade-common
+  build:
+    context: .
+    dockerfile: Dockerfile
+  image: btcdca/freqtrade:local
+  volumes:
+    - ./user_data:/freqtrade/user_data
+  environment:
+    FREQTRADE__EXCHANGE__KEY: "${BINANCE_API_KEY:-}"
+    FREQTRADE__EXCHANGE__SECRET: "${BINANCE_API_SECRET:-}"
+    FREQTRADE__TELEGRAM__TOKEN: "${TELEGRAM_TOKEN:-}"
+    FREQTRADE__TELEGRAM__CHAT_ID: "${TELEGRAM_CHAT_ID:-}"
+    FREQTRADE__API_SERVER__USERNAME: "${API_USERNAME:-}"
+    FREQTRADE__API_SERVER__PASSWORD: "${API_PASSWORD:-}"
+    FREQTRADE__API_SERVER__JWT_SECRET_KEY: "${API_JWT_SECRET:-change-me}"
+    FREQTRADE__API_SERVER__WS_TOKEN: "${API_WS_TOKEN:-change-me}"
+
+services:
+  # ------------------------------------------------------------------
+  # The bot itself: `docker compose up -d`
+  # Starts in dry-run as long as config.json keeps "dry_run": true.
+  # ------------------------------------------------------------------
+  freqtrade:
+    <<: *freqtrade-common
+    container_name: btcdca-freqtrade
+    restart: unless-stopped
+    stop_grace_period: 30s
+    ports:
+      # Bound to localhost only - the API server is not exposed publicly.
+      - "127.0.0.1:8080:8080"
+    command: >
+      trade
+      --config /freqtrade/user_data/config.json
+      --strategy BtcDcaSwingSupportTP
+      --logfile /freqtrade/user_data/logs/freqtrade.log
+      --db-url sqlite:////freqtrade/user_data/tradesv3.sqlite
+
+  # ------------------------------------------------------------------
+  # Test suite: `docker compose --profile dev run --rm tests`
+  # ------------------------------------------------------------------
+  tests:
+    <<: *freqtrade-common
+    profiles: ["dev"]
+    working_dir: /freqtrade
+    volumes:
+      - ./user_data:/freqtrade/user_data
+      - ./tests:/freqtrade/tests
+      - ./pyproject.toml:/freqtrade/pyproject.toml:ro
+    entrypoint: ["python", "-m", "pytest"]
+    command: ["tests"]
+
+# One-off commands reuse the bot service, e.g.
+#   docker compose run --rm freqtrade download-data -t 1h 1d 1w --timerange 20180101-
+#   docker compose run --rm freqtrade backtesting --strategy BtcDcaSwingSupportTP
+#   docker compose run --rm freqtrade list-strategies

@@ -1,0 +1,41 @@
+# Tooling configuration only - this repository is not a Python package.
+
+[tool.pytest.ini_options]
+minversion = "8.0"
+testpaths = ["tests"]
+addopts = "-q --strict-markers"
+filterwarnings = [
+    "ignore::DeprecationWarning:freqtrade.*",
+]
+
+[tool.black]
+line-length = 88
+target-version = ["py312"]
+extend-exclude = '''
+/(
+    \.venv
+  | user_data/(data|logs|backtest_results|hyperopt_results|notebooks)
+)/
+'''
+
+[tool.ruff]
+line-length = 88
+target-version = "py312"
+extend-exclude = [
+    ".venv",
+    "user_data/data",
+    "user_data/logs",
+    "user_data/backtest_results",
+    "user_data/hyperopt_results",
+    "user_data/notebooks",
+]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "C4"]
+ignore = [
+    # Freqtrade callbacks legitimately take a lot of arguments.
+    "B008",
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["E501"]

@@ -1,0 +1,17 @@
+# Normalise line endings. Anything that runs inside Linux (Docker) or is
+# consumed by a shell MUST stay LF even when checked out on Windows.
+* text=auto
+
+*.sh        text eol=lf
+Dockerfile  text eol=lf
+Makefile    text eol=lf
+*.yml       text eol=lf
+*.yaml      text eol=lf
+.env.example text eol=lf
+
+*.ps1       text eol=crlf
+
+*.png binary
+*.jpg binary
+*.feather binary
+*.sqlite binary

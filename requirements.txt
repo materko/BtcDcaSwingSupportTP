@@ -1,0 +1,10 @@
+# Runtime dependencies for the local virtualenv.
+#
+# The Docker image already contains Freqtrade, so this file is only used
+# by scripts/setup.ps1 / scripts/setup.sh.
+#
+# Left unpinned on purpose so a fresh `pip install` always resolves a
+# working TA-Lib wheel for your Python version. Once everything runs,
+# freeze the exact versions with:
+#     pip freeze > requirements.lock.txt
+freqtrade
