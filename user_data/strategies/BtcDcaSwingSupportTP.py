@@ -87,12 +87,16 @@ class BtcDcaSwingSupportTP(IStrategy):
 
     # startup_candle_count is expressed in the BASE timeframe (1h).
     # The slowest indicator is SMA200 on the 1d informative:
-    #   200 days * 24h = 4800 candles, plus headroom for the Wilder RSI
-    #   warm-up and for the 1w pivots/RSI (~20 weeks = 3360 candles).
-    # The old value of 250 (= ~10 days) left sma200_1d as NaN for the
+    #   200 days * 24h = 4800 candles, plus the 1w pivots/RSI
+    #   (~20 weeks = 3360 candles).
+    # 4999 h = ~208 days, so SMA200 is already valid on the first
+    # tradeable candle. This is also the hard ceiling Freqtrade allows:
+    # anything above 5x the exchange candle limit (5 * 1000 for Binance
+    # 1h) is rejected outright with a configuration error.
+    # The original value of 250 (= ~10 days) left sma200_1d as NaN for the
     # first ~200 days of every backtest, which silently disabled the pump,
     # TP and reset logic entirely.
-    startup_candle_count = 5000
+    startup_candle_count = 4999
 
     # Long-term accumulation: no normal exit signal / ROI exit.
     use_exit_signal = False
@@ -667,17 +671,55 @@ class BtcDcaSwingSupportTP(IStrategy):
             cooled.rolling(window).min().fillna(0) >= 1
         ).astype("int")
 
+        # Weekly swing low + weekly RSI, derived from this same daily frame.
+        dataframe = self._weekly_from_daily(dataframe)
+
         return dataframe
 
-    @informative("1w")
-    def populate_indicators_1w(self, dataframe: DataFrame, metadata: dict) -> DataFrame:
-        dataframe["pivot_low"] = self._pivot_low_confirmed(
-            dataframe["low"],
-            self.pivot_left,
-            self.pivot_right,
+    def _weekly_from_daily(self, dataframe: DataFrame) -> DataFrame:
+        """
+        Weekly swing low + weekly RSI, resampled from the daily frame.
+
+        A separate @informative("1w") is not usable here: Freqtrade widens
+        the loaded range by `startup_candle_count` candles OF THE
+        INFORMATIVE TIMEFRAME, so 4999 weeks reaches back to 1923 and
+        `datetime.fromtimestamp()` raises OSError on Windows. Capping the
+        startup low enough for that would starve the 200-day SMA.
+
+        Resampling is also strictly better than the informative merge: the
+        merge shifted weekly values by a full extra week, so the weekly RSI
+        used for take profit could be up to two weeks stale.
+
+        No lookahead: the weekly series is shifted by one bar, so any given
+        day only ever sees fully COMPLETED weeks.
+        """
+        weekly = (
+            dataframe.set_index("date")
+            .resample("W-MON", label="left", closed="left")
+            .agg(
+                {
+                    "open": "first",
+                    "high": "max",
+                    "low": "min",
+                    "close": "last",
+                    "volume": "sum",
+                }
+            )
+            .dropna(subset=["close"])
         )
-        dataframe["pivot_low_ffill"] = dataframe["pivot_low"].ffill()
-        dataframe["rsi14"] = self._rsi(dataframe["close"], 14)
+
+        weekly["pivot_low"] = self._pivot_low_confirmed(
+            weekly["low"], self.pivot_left, self.pivot_right
+        )
+        weekly["pivot_low_ffill"] = weekly["pivot_low"].ffill()
+        weekly["rsi14"] = self._rsi(weekly["close"], 14)
+
+        # Completed weeks only.
+        confirmed = weekly[["pivot_low_ffill", "rsi14"]].shift(1)
+
+        mapped = confirmed.reindex(dataframe["date"].to_numpy(), method="ffill")
+        dataframe["pivot_low_w"] = mapped["pivot_low_ffill"].to_numpy()
+        dataframe["rsi14_w"] = mapped["rsi14"].to_numpy()
 
         return dataframe
 
@@ -691,7 +733,7 @@ class BtcDcaSwingSupportTP(IStrategy):
         ).ffill()
 
         dataframe["pivot_low_1w_live"] = self._series_or_default(
-            dataframe, "pivot_low_ffill_1w", np.nan
+            dataframe, "pivot_low_w_1d", np.nan
         ).ffill()
 
         dataframe["sma200_1d_live"] = self._series_or_default(
@@ -703,8 +745,8 @@ class BtcDcaSwingSupportTP(IStrategy):
         ).ffill()
 
         dataframe["rsi14_1w_live"] = self._series_or_default(
-            dataframe, "rsi14_1w", 50.0
-        ).ffill()
+            dataframe, "rsi14_w_1d", 50.0
+        ).ffill().fillna(50.0)
 
         dataframe["pump_regime_live"] = (
             self._series_or_default(dataframe, "pump_regime_1d", 0.0)

@@ -113,6 +113,7 @@ Every Freqtrade target takes `PAIR=...`, which selects
 | `make test` / `make docker-test` | Run the unit tests |
 | `make lint` / `make format` | ruff / black |
 | `make download-data` | Download OHLCV for all three pairs (`TIMERANGE=20180101-`) |
+| `make download-data TIMEFRAMES=1m` | Add 1m data (for `--timeframe-detail`) |
 | `make backtest PAIR=BTC/EUR` | Backtest (`TIMERANGE=20200101-`) |
 | `make hyperopt PAIR=BTC/EUR` | Hyperopt (`EPOCHS=200`) |
 | `make dry-run PAIR=BTC/EURC` | Start the bot locally |
@@ -183,10 +184,17 @@ put them in `.env` (git-ignored) and never in a JSON file. Anything named
 
 - `max_open_trades: 1` and `position_stacking: false` — the reserve and TP
   accounting live on a single trade. `bot_start()` enforces/warns about this.
-- `startup_candle_count = 5000` (≈200 days of 1h candles) because the slowest
+- `startup_candle_count = 4999` (≈208 days of 1h candles) because the slowest
   indicator is the 200-day SMA on the 1d informative. **Backtests need that
-  much history before the requested timerange**, so download from 2018 even if
-  you only backtest from 2020.
+  much history before the requested timerange**, so download from 2017/2018
+  even if you only backtest from 2020. 4999 is also Freqtrade's hard ceiling
+  (5× the exchange candle limit) — anything higher is rejected outright.
+- The weekly swing low and weekly RSI are **resampled from the daily frame**,
+  not loaded as a separate `1w` informative. Freqtrade widens the loaded range
+  by `startup_candle_count` candles *of the informative timeframe*, and 4999
+  weeks reaches back to 1923, which makes `datetime.fromtimestamp()` raise
+  `OSError` on Windows. The resampled bars were verified to match Binance's own
+  1w candles exactly (469/469 bars, OHLC identical).
 - **Backtest on BTC/EUR or BTC/USDT, trade live on BTC/EURC.** BTC/EURC is a
   much newer Binance listing and does not have enough history for a 200-day SMA
   plus a multi-year backtest. EURC is pegged 1:1 to EUR, so BTC/EUR is the right
@@ -201,3 +209,10 @@ put them in `.env` (git-ignored) and never in a JSON file. Anything named
   `--reserve-add`.
 - Spot only, dry-run first. This is an accumulation and risk-management system,
   not a promise of returns.
+- **Backtest numbers are not a DCA simulation.** Freqtrade has no concept of a
+  recurring deposit: it starts from `dry_run_wallet` and never adds to it. The
+  strategy's virtual reserve still grows by the weekly budget, but every order
+  is capped by the real free balance, so a backtest shows what a *fixed* wallet
+  does under these rules — not what contributing ~100/month would produce. Size
+  `dry_run_wallet` to roughly the total you intend to contribute over the
+  backtest window if you want a comparable figure.
