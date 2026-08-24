@@ -1,5 +1,5 @@
 <component name="ProjectRunConfigurationManager">
-  <configuration default="false" name="1 Download data" type="PythonConfigurationType" factoryName="Python" folderName="Freqtrade">
+  <configuration default="false" name="11 New pair config" type="PythonConfigurationType" factoryName="Python" folderName="Freqtrade">
     <module name="BtcDcaSwingSupportTP" />
     <option name="ENV_FILES" value="" />
     <option name="INTERPRETER_OPTIONS" value="" />
@@ -12,10 +12,9 @@
     <option name="IS_MODULE_SDK" value="true" />
     <option name="ADD_CONTENT_ROOTS" value="true" />
     <option name="ADD_SOURCE_ROOTS" value="true" />
-    <option name="SCRIPT_NAME" value="" />
-    <option name="PARAMETERS" value="download-data --userdir user_data --config user_data/config.json -t 1h 1d 1w --timerange 20180101-" />
-    <option name="MODULE_MODE" value="true" />
-    <option name="MODULE_NAME" value="freqtrade" />
+    <option name="SCRIPT_NAME" value="$PROJECT_DIR$/scripts/new-config.py" />
+    <option name="PARAMETERS" value="--list" />
+    <option name="MODULE_MODE" value="false" />
     <option name="REDIRECT_INPUT" value="false" />
     <option name="INPUT_FILE" value="" />
     <option name="EMULATE_TERMINAL" value="true" />

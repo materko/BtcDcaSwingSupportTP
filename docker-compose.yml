@@ -1,8 +1,16 @@
-name: btcdca
+name: ${FT_PROJECT:-btcdca}
 
+# Which pair runs is decided by FT_CONFIG in .env, e.g.
+#   FT_CONFIG=/freqtrade/user_data/config.BTC_USDT.json
+#   FT_PORT=8082
+#
+# To run several pairs at once, give each its own env file and project name:
+#   docker compose -p btcdca-eurc --env-file .env.eurc up -d
+#   docker compose -p btcdca-usdt --env-file .env.usdt up -d
+#
 # Secrets come from .env (copy .env.example). Freqtrade reads the
-# FREQTRADE__SECTION__KEY environment variables and overrides config.json,
-# so no API key ever has to be written into a committed file.
+# FREQTRADE__SECTION__KEY environment variables and overrides the config
+# file, so no API key ever has to be written into a committed file.
 
 x-freqtrade-common: &freqtrade-common
   build:
@@ -20,26 +28,29 @@ x-freqtrade-common: &freqtrade-common
     FREQTRADE__API_SERVER__PASSWORD: "${API_PASSWORD:-}"
     FREQTRADE__API_SERVER__JWT_SECRET_KEY: "${API_JWT_SECRET:-change-me}"
     FREQTRADE__API_SERVER__WS_TOKEN: "${API_WS_TOKEN:-change-me}"
+    # Inside the container the API must bind to all interfaces; the host
+    # side is still published on 127.0.0.1 only (see `ports` below).
+    FREQTRADE__API_SERVER__LISTEN_IP_ADDRESS: "0.0.0.0"
+    FREQTRADE__API_SERVER__LISTEN_PORT: "${FT_PORT:-8080}"
 
 services:
   # ------------------------------------------------------------------
   # The bot itself: `docker compose up -d`
-  # Starts in dry-run as long as config.json keeps "dry_run": true.
+  # Starts in dry-run as long as the config keeps "dry_run": true.
   # ------------------------------------------------------------------
   freqtrade:
     <<: *freqtrade-common
-    container_name: btcdca-freqtrade
+    container_name: ${FT_PROJECT:-btcdca}-freqtrade
     restart: unless-stopped
     stop_grace_period: 30s
     ports:
       # Bound to localhost only - the API server is not exposed publicly.
-      - "127.0.0.1:8080:8080"
+      - "127.0.0.1:${FT_PORT:-8080}:${FT_PORT:-8080}"
     command: >
       trade
-      --config /freqtrade/user_data/config.json
+      --config ${FT_CONFIG:-/freqtrade/user_data/config.BTC_EURC.json}
       --strategy BtcDcaSwingSupportTP
-      --logfile /freqtrade/user_data/logs/freqtrade.log
-      --db-url sqlite:////freqtrade/user_data/tradesv3.sqlite
+      --logfile ${FT_LOGFILE:-/freqtrade/user_data/logs/freqtrade.log}
 
   # ------------------------------------------------------------------
   # Test suite: `docker compose --profile dev run --rm tests`
@@ -57,5 +68,5 @@ services:
 
 # One-off commands reuse the bot service, e.g.
 #   docker compose run --rm freqtrade download-data -t 1h 1d 1w --timerange 20180101-
-#   docker compose run --rm freqtrade backtesting --strategy BtcDcaSwingSupportTP
+#   docker compose run --rm freqtrade backtesting --config /freqtrade/user_data/config.BTC_EUR.json --strategy BtcDcaSwingSupportTP
 #   docker compose run --rm freqtrade list-strategies

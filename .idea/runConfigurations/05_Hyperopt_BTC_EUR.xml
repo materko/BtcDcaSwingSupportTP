@@ -1,5 +1,5 @@
 <component name="ProjectRunConfigurationManager">
-  <configuration default="false" name="2 Backtest" type="PythonConfigurationType" factoryName="Python" folderName="Freqtrade">
+  <configuration default="false" name="05 Hyperopt BTC-EUR" type="PythonConfigurationType" factoryName="Python" folderName="Freqtrade">
     <module name="BtcDcaSwingSupportTP" />
     <option name="ENV_FILES" value="" />
     <option name="INTERPRETER_OPTIONS" value="" />
@@ -13,7 +13,7 @@
     <option name="ADD_CONTENT_ROOTS" value="true" />
     <option name="ADD_SOURCE_ROOTS" value="true" />
     <option name="SCRIPT_NAME" value="" />
-    <option name="PARAMETERS" value="backtesting --userdir user_data --config user_data/config.json --strategy BtcDcaSwingSupportTP --timerange 20200101- --breakdown month" />
+    <option name="PARAMETERS" value="hyperopt --userdir user_data --config user_data/config.BTC_EUR.json --strategy BtcDcaSwingSupportTP --hyperopt-loss SharpeHyperOptLoss --spaces buy sell --epochs 200 --timerange 20200101-" />
     <option name="MODULE_MODE" value="true" />
     <option name="MODULE_NAME" value="freqtrade" />
     <option name="REDIRECT_INPUT" value="false" />

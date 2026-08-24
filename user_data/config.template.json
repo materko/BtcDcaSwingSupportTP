@@ -1,12 +1,11 @@
 {
     "$schema": "https://schema.freqtrade.io/schema.json",
-    "_comment": "Copy to user_data/config.json (git-ignored) and edit. Secrets are injected from .env in Docker. Single pair, single trade, spot, dry_run first.",
+    "_comment": "TEMPLATE - do not run this directly. Generate a per-pair config with: python scripts/new-config.py BTC/USDT. API keys belong in .env (FREQTRADE__EXCHANGE__KEY), never in this file.",
 
     "max_open_trades": 1,
     "stake_currency": "EURC",
     "stake_amount": 15,
     "tradable_balance_ratio": 1.0,
-    "available_capital": 1000,
     "amend_last_stake_amount": false,
     "position_stacking": false,
 
@@ -20,6 +19,13 @@
 
     "timeframe": "1h",
     "process_only_new_candles": true,
+
+    "btc_dca": {
+        "_comment": "Weekly plan in the stake currency: base_buy + reserve_add is contributed every week.",
+        "base_buy": 15.0,
+        "base_buy_pump": 5.0,
+        "reserve_add": 8.0
+    },
 
     "unfilledtimeout": {
         "entry": 60,
@@ -92,7 +98,6 @@
         "enable_openapi": false,
         "jwt_secret_key": "CHANGE_ME",
         "ws_token": "CHANGE_ME",
-        "CORS_origins": [],
         "username": "",
         "password": ""
     },

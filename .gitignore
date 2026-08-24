@@ -15,7 +15,11 @@ env/
 
 # --- Secrets ----------------------------------------------------------
 .env
-user_data/config.json
+.env.*
+!.env.example
+# Per-pair configs (config.BTC_EURC.json, ...) ARE committed: they contain
+# no secrets. Anything named config.local*.json stays private.
+user_data/config.local*.json
 
 # --- Freqtrade runtime data (regenerated, never committed) ------------
 user_data/data/*
@@ -31,7 +35,7 @@ user_data/plot/*
 user_data/notebooks/*
 !user_data/notebooks/.gitkeep
 user_data/*.sqlite*
-user_data/btc_dca_swing_state.json
+user_data/btc_dca_swing_state*.json
 user_data/strategies/*.json
 
 # --- OS ---------------------------------------------------------------

@@ -1,5 +1,5 @@
 <component name="ProjectRunConfigurationManager">
-  <configuration default="false" name="8 Tests (pytest)" type="tests" factoryName="py.test" folderName="Freqtrade">
+  <configuration default="false" name="08 Dry run BTC-EUR" type="PythonConfigurationType" factoryName="Python" folderName="Freqtrade">
     <module name="BtcDcaSwingSupportTP" />
     <option name="ENV_FILES" value="" />
     <option name="INTERPRETER_OPTIONS" value="" />
@@ -12,11 +12,13 @@
     <option name="IS_MODULE_SDK" value="true" />
     <option name="ADD_CONTENT_ROOTS" value="true" />
     <option name="ADD_SOURCE_ROOTS" value="true" />
-    <option name="_new_keywords" value="&quot;&quot;" />
-    <option name="_new_parameters" value="&quot;&quot;" />
-    <option name="_new_additionalArguments" value="&quot;&quot;" />
-    <option name="_new_target" value="&quot;$PROJECT_DIR$/tests&quot;" />
-    <option name="_new_targetType" value="&quot;PATH&quot;" />
+    <option name="SCRIPT_NAME" value="" />
+    <option name="PARAMETERS" value="trade --userdir user_data --config user_data/config.BTC_EUR.json --strategy BtcDcaSwingSupportTP" />
+    <option name="MODULE_MODE" value="true" />
+    <option name="MODULE_NAME" value="freqtrade" />
+    <option name="REDIRECT_INPUT" value="false" />
+    <option name="INPUT_FILE" value="" />
+    <option name="EMULATE_TERMINAL" value="true" />
     <method v="2" />
   </configuration>
 </component>

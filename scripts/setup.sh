@@ -53,10 +53,10 @@ echo "Installing dependencies (this pulls in TA-Lib, it can take a while) ..."
 "$VENV_PY" -m pip install --upgrade pip wheel
 "$VENV_PY" -m pip install -r requirements.txt -r requirements-dev.txt
 
-[ -f user_data/config.json ] || {
-    cp user_data/config.example.json user_data/config.json
-    echo "Created user_data/config.json"
-}
+echo "Generating per-pair configs ..."
+"$VENV_PY" scripts/new-config.py BTC/EURC --port 8080 --force
+"$VENV_PY" scripts/new-config.py BTC/EUR  --port 8081 --force
+"$VENV_PY" scripts/new-config.py BTC/USDT --port 8082 --force     --base-buy 17 --base-buy-pump 6 --reserve-add 9
 [ -f .env ] || {
     cp .env.example .env
     echo "Created .env"
@@ -76,7 +76,9 @@ Setup complete.
 
   Activate the venv :  source .venv/bin/activate
   Download data     :  make download-data
-  Backtest          :  make backtest
+  Backtest          :  make backtest PAIR=BTC/EUR
+  Dry run           :  make dry-run  PAIR=BTC/EURC
+  New pair          :  make new-config PAIR=ETH/USDC
   Tests             :  make test
 
 In PyCharm: File > Open > this folder, then set the interpreter to .venv/bin/python

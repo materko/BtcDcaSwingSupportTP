@@ -1,5 +1,5 @@
 <component name="ProjectRunConfigurationManager">
-  <configuration default="false" name="7 List strategies" type="PythonConfigurationType" factoryName="Python" folderName="Freqtrade">
+  <configuration default="false" name="02 Backtest BTC-EUR" type="PythonConfigurationType" factoryName="Python" folderName="Freqtrade">
     <module name="BtcDcaSwingSupportTP" />
     <option name="ENV_FILES" value="" />
     <option name="INTERPRETER_OPTIONS" value="" />
@@ -13,7 +13,7 @@
     <option name="ADD_CONTENT_ROOTS" value="true" />
     <option name="ADD_SOURCE_ROOTS" value="true" />
     <option name="SCRIPT_NAME" value="" />
-    <option name="PARAMETERS" value="list-strategies --userdir user_data" />
+    <option name="PARAMETERS" value="backtesting --userdir user_data --config user_data/config.BTC_EUR.json --strategy BtcDcaSwingSupportTP --timerange 20200101- --breakdown month" />
     <option name="MODULE_MODE" value="true" />
     <option name="MODULE_NAME" value="freqtrade" />
     <option name="REDIRECT_INPUT" value="false" />

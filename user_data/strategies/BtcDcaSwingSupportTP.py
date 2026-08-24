@@ -3,17 +3,22 @@
 BtcDcaSwingSupportTP
 ====================
 
-Freqtrade spot accumulation strategy for BTC/EURC.
+Freqtrade spot accumulation strategy for BTC against a fiat/stable quote
+(BTC/EURC, BTC/EUR, BTC/USDT, ...).
+
+All amounts below are in the STAKE (quote) currency of the configured pair
+and default to the EUR-sized plan. Re-scale them per config file with a
+"btc_dca" block - see `scripts/new-config.py`.
 
 Core logic
 ----------
-- Budget target: ~100 EURC/month (23 EURC/week).
+- Budget target: ~100/month (23/week).
   * from Monday 10:00 Europe/Vienna onward (with catch-up if the slot is
     missed for any reason):
-      - normal/stress: 15 EURC base BTC buy
-      - pump: 5 EURC base BTC buy
-      - whatever is NOT spent out of the 23 EURC weekly budget goes to the
-        virtual EURC reserve, so a weekly contribution can never evaporate
+      - normal/stress: 15 base BTC buy
+      - pump: 5 base BTC buy
+      - whatever is NOT spent out of the 23 weekly budget goes to the
+        virtual cash reserve, so a weekly contribution can never evaporate
 - Support accumulation:
   * S1 = latest confirmed daily swing low
   * S2 = latest confirmed weekly swing low
@@ -26,8 +31,8 @@ Core logic
   * if the reserve is not deployed for `reserve_idle_weeks`, a fallback
     tranche is deployed anyway so cash does not sit idle forever
 - Pump protection:
-  * reduce the base buy from 15 EURC to 5 EURC and pause support buys while
-    BTC is strongly overextended above the 200D SMA
+  * reduce the base buy from 15 to 5 and pause support buys while BTC is
+    strongly overextended above the 200D SMA
 - Profit realization:
   * soft TP from +30% trade profit when BTC is overextended: sell 10% of
     the POSITION
@@ -40,7 +45,7 @@ Core logic
 
 IMPORTANT
 ---------
-- Designed for Binance SPOT BTC/EURC, ONE pair, ONE trade.
+- Designed for Binance SPOT, ONE pair, ONE trade per bot.
 - Use dry_run first.
 - This is an accumulation/risk-management system, not a claim of
   guaranteed returns.
@@ -55,6 +60,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
@@ -108,16 +114,23 @@ class BtcDcaSwingSupportTP(IStrategy):
     # ------------------------------------------------------------------
     # WEEKLY BUDGET
     # ------------------------------------------------------------------
-    # Average weekly contribution:
-    # 15 + 8 = 23 EURC -> ~99.7 EURC per average month (52/12 weeks).
-    base_buy_eur_normal = 15.0
-    base_buy_eur_pump = 5.0
-    reserve_add_eur = 8.0
+    # All amounts are denominated in the STAKE (quote) currency of the pair
+    # - EURC, EUR, USDT, ... - so they have to be re-scaled whenever the
+    # quote currency changes. Override them per config file with:
+    #
+    #   "btc_dca": {
+    #       "base_buy": 17.0, "base_buy_pump": 6.0, "reserve_add": 9.0
+    #   }
+    #
+    # Default: 15 + 8 = 23 per week -> ~99.7 per average month (52/12).
+    base_buy_normal = 15.0
+    base_buy_pump = 5.0
+    reserve_add = 8.0
 
     @property
-    def weekly_budget_eur(self) -> float:
+    def weekly_budget(self) -> float:
         """Total weekly cash contribution (spent + reserved)."""
-        return float(self.base_buy_eur_normal) + float(self.reserve_add_eur)
+        return float(self.base_buy_normal) + float(self.reserve_add)
 
     # ------------------------------------------------------------------
     # SWING LOW / SUPPORT SETTINGS
@@ -325,6 +338,33 @@ class BtcDcaSwingSupportTP(IStrategy):
                 len(whitelist),
             )
 
+        # Per-config budget, so the same strategy can run against EURC, EUR
+        # or USDT without editing the source.
+        budget_cfg = self.config.get("btc_dca") or {}
+        self.base_buy_normal = float(budget_cfg.get("base_buy", self.base_buy_normal))
+        self.base_buy_pump = float(budget_cfg.get("base_buy_pump", self.base_buy_pump))
+        self.reserve_add = float(budget_cfg.get("reserve_add", self.reserve_add))
+
+        if self.base_buy_pump > self.base_buy_normal:
+            logger.warning(
+                "base_buy_pump (%.2f) is larger than base_buy (%.2f) - pump "
+                "protection would increase the buy instead of shrinking it.",
+                self.base_buy_pump,
+                self.base_buy_normal,
+            )
+
+        logger.info(
+            "%s weekly budget: %.2f %s base buy (%.2f during a pump) "
+            "+ %.2f reserve = %.2f %s per week.",
+            whitelist[0] if whitelist else "?",
+            self.base_buy_normal,
+            self._quote_currency,
+            self.base_buy_pump,
+            self.reserve_add,
+            self.weekly_budget,
+            self._quote_currency,
+        )
+
     # ------------------------------------------------------------------
     # HELPERS
     # ------------------------------------------------------------------
@@ -399,7 +439,7 @@ class BtcDcaSwingSupportTP(IStrategy):
         return str(self.config.get("stake_currency", "EURC"))
 
     def _base_buy_amount(self, pump: bool) -> float:
-        return float(self.base_buy_eur_pump if pump else self.base_buy_eur_normal)
+        return float(self.base_buy_pump if pump else self.base_buy_normal)
 
     def _free_stake(self) -> float:
         """
@@ -470,7 +510,12 @@ class BtcDcaSwingSupportTP(IStrategy):
         base = self.config.get("user_data_dir")
         if not base:
             return None
-        return Path(base) / "btc_dca_swing_state.json"
+
+        # One file per bot: running BTC/EURC and BTC/USDT side by side must
+        # not turn a shared mirror into a read-modify-write race.
+        bot_name = str(self.config.get("bot_name") or "default")
+        slug = re.sub(r"[^A-Za-z0-9_.-]", "_", bot_name)
+        return Path(base) / f"btc_dca_swing_state_{slug}.json"
 
     def _mirror_load(self) -> dict:
         path = self._mirror_path()
@@ -1105,7 +1150,7 @@ class BtcDcaSwingSupportTP(IStrategy):
             self._set_if_changed(trade, "budget_planned_stake", 0.0)
             self._set_if_changed(trade, "budget_planned_week", 0)
 
-        budget = self.weekly_budget_eur
+        budget = self.weekly_budget
         base_buy = self._base_buy_amount(pump)
         stake = min(base_buy, max_stake, self._free_stake())
 
@@ -1331,7 +1376,7 @@ class BtcDcaSwingSupportTP(IStrategy):
             # Derive the reserve increment from what was REALLY spent, so
             # the pump flag can never be evaluated inconsistently twice.
             spent = self._spent_quote(trade, order)
-            reserve += max(0.0, self.weekly_budget_eur - spent)
+            reserve += max(0.0, self.weekly_budget - spent)
 
             self._store_cash(trade, reserve=reserve, profit_bank=profit_bank)
             self._set_if_changed(trade, "last_budget_week", week_id)

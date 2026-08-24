@@ -1,5 +1,5 @@
 <component name="ProjectRunConfigurationManager">
-  <configuration default="false" name="6 Dry run" type="PythonConfigurationType" factoryName="Python" folderName="Freqtrade">
+  <configuration default="false" name="06 Plot dataframe BTC-EUR" type="PythonConfigurationType" factoryName="Python" folderName="Freqtrade">
     <module name="BtcDcaSwingSupportTP" />
     <option name="ENV_FILES" value="" />
     <option name="INTERPRETER_OPTIONS" value="" />
@@ -13,7 +13,7 @@
     <option name="ADD_CONTENT_ROOTS" value="true" />
     <option name="ADD_SOURCE_ROOTS" value="true" />
     <option name="SCRIPT_NAME" value="" />
-    <option name="PARAMETERS" value="trade --userdir user_data --config user_data/config.json --strategy BtcDcaSwingSupportTP" />
+    <option name="PARAMETERS" value="plot-dataframe --userdir user_data --config user_data/config.BTC_EUR.json --strategy BtcDcaSwingSupportTP --timerange 20240101-" />
     <option name="MODULE_MODE" value="true" />
     <option name="MODULE_NAME" value="freqtrade" />
     <option name="REDIRECT_INPUT" value="false" />

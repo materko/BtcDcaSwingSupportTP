@@ -65,10 +65,11 @@ Write-Host "Installing dependencies (this pulls in TA-Lib, it can take a while) 
 # ----------------------------------------------------------------------
 # Local config + secrets
 # ----------------------------------------------------------------------
-if (-not (Test-Path "user_data\config.json")) {
-    Copy-Item "user_data\config.example.json" "user_data\config.json"
-    Write-Host "Created user_data\config.json" -ForegroundColor Green
-}
+Write-Host "Generating per-pair configs ..." -ForegroundColor Cyan
+$gen = Join-Path $root "scripts/new-config.py"
+& $venvPython $gen BTC/EURC --port 8080 --force
+& $venvPython $gen BTC/EUR  --port 8081 --force
+& $venvPython $gen BTC/USDT --port 8082 --force --base-buy 17 --base-buy-pump 6 --reserve-add 9
 
 if (-not (Test-Path ".env")) {
     Copy-Item ".env.example" ".env"
@@ -90,7 +91,8 @@ Write-Host ""
 Write-Host "Setup complete." -ForegroundColor Green
 Write-Host ""
 Write-Host "  Activate the venv :  .\.venv\Scripts\Activate.ps1"
-Write-Host "  Download data     :  freqtrade download-data --userdir user_data --config user_data/config.json -t 1h 1d 1w --timerange 20180101-"
-Write-Host "  Backtest          :  freqtrade backtesting --userdir user_data --config user_data/config.json --strategy BtcDcaSwingSupportTP --timerange 20200101-"
+Write-Host "  Download data     :  freqtrade download-data --userdir user_data --config user_data/config.BTC_EURC.json --pairs BTC/EURC BTC/EUR BTC/USDT -t 1h 1d 1w --timerange 20180101-"
+Write-Host "  Backtest (BTC/EUR):  freqtrade backtesting --userdir user_data --config user_data/config.BTC_EUR.json --strategy BtcDcaSwingSupportTP --timerange 20200101-"
+Write-Host "  New pair          :  python scripts/new-config.py ETH/USDC"
 Write-Host ""
 Write-Host "In PyCharm: File > Open > this folder, then set the interpreter to .venv\Scripts\python.exe"

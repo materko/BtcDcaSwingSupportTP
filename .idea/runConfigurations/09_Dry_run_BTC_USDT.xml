@@ -1,5 +1,5 @@
 <component name="ProjectRunConfigurationManager">
-  <configuration default="false" name="5 Plot dataframe" type="PythonConfigurationType" factoryName="Python" folderName="Freqtrade">
+  <configuration default="false" name="09 Dry run BTC-USDT" type="PythonConfigurationType" factoryName="Python" folderName="Freqtrade">
     <module name="BtcDcaSwingSupportTP" />
     <option name="ENV_FILES" value="" />
     <option name="INTERPRETER_OPTIONS" value="" />
@@ -13,7 +13,7 @@
     <option name="ADD_CONTENT_ROOTS" value="true" />
     <option name="ADD_SOURCE_ROOTS" value="true" />
     <option name="SCRIPT_NAME" value="" />
-    <option name="PARAMETERS" value="plot-dataframe --userdir user_data --config user_data/config.json --strategy BtcDcaSwingSupportTP --timerange 20240101-" />
+    <option name="PARAMETERS" value="trade --userdir user_data --config user_data/config.BTC_USDT.json --strategy BtcDcaSwingSupportTP" />
     <option name="MODULE_MODE" value="true" />
     <option name="MODULE_NAME" value="freqtrade" />
     <option name="REDIRECT_INPUT" value="false" />
