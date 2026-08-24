@@ -391,6 +391,15 @@ class BtcDcaSwingSupportTP(IStrategy):
 
         rs = avg_gain / avg_loss.replace(0, np.nan)
         rsi = 100 - (100 / (1 + rs))
+
+        # A window with gains but no losses at all is RSI 100, not
+        # "unknown". Without this the zero-division guard above turned a
+        # pure melt-up into a neutral 50 and suppressed the pump/TP
+        # signals exactly when they matter most.
+        rsi = rsi.mask((avg_loss == 0) & (avg_gain > 0), 100.0)
+
+        # Remaining NaNs are the warm-up rows and flat (no gain, no loss)
+        # stretches - both are genuinely neutral.
         return rsi.fillna(50.0)
 
     @staticmethod

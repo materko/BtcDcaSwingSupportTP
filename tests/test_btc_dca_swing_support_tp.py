@@ -26,6 +26,8 @@ pytest.importorskip("pandas")
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 
+from freqtrade.enums import CandleType  # noqa: E402
+
 # sys.path is prepared by tests/conftest.py
 from BtcDcaSwingSupportTP import BtcDcaSwingSupportTP  # noqa: E402
 
@@ -62,12 +64,17 @@ class FakeTrade:
         self._data[key] = value
 
 
+# Freqtrade fills these in during normal config processing; a hand-built
+# config has to supply them or IStrategy.__init__ fails on the @informative
+# decorators.
 MIN_CONFIG = {
     "stake_currency": "EURC",
     "max_open_trades": 1,
     "position_stacking": False,
     "exchange": {"name": "binance", "pair_whitelist": ["BTC/EURC"]},
     "runmode": "backtest",
+    "candle_type_def": CandleType.SPOT,
+    "trading_mode": "spot",
 }
 
 
@@ -106,15 +113,31 @@ def test_pivot_low_is_not_lookahead():
 
 
 def test_rsi_bounds_and_trend():
+    """A pure uptrend has no losses at all - that is RSI 100, not 50."""
     up = pd.Series(np.linspace(100, 200, 100))
     down = pd.Series(np.linspace(200, 100, 100))
 
     rsi_up = BtcDcaSwingSupportTP._rsi(up, 14)
     rsi_down = BtcDcaSwingSupportTP._rsi(down, 14)
 
-    assert rsi_up.iloc[-1] > 90
-    assert rsi_down.iloc[-1] < 10
+    assert rsi_up.iloc[-1] == pytest.approx(100.0)
+    assert rsi_down.iloc[-1] == pytest.approx(0.0)
     assert rsi_up.between(0, 100).all()
+    assert rsi_down.between(0, 100).all()
+
+
+def test_rsi_is_neutral_on_a_flat_series():
+    flat = pd.Series([100.0] * 50)
+    rsi = BtcDcaSwingSupportTP._rsi(flat, 14)
+    assert (rsi == 50.0).all()
+
+
+def test_rsi_mixed_series_stays_in_range():
+    rng = np.random.default_rng(42)
+    prices = pd.Series(100 + np.cumsum(rng.normal(0, 1, 500)))
+    rsi = BtcDcaSwingSupportTP._rsi(prices, 14)
+    assert rsi.between(0, 100).all()
+    assert not rsi.isna().any()
 
 
 def test_missing_informative_column_is_reported(strategy):
