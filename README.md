@@ -1,7 +1,11 @@
 # BtcDcaSwingSupportTP
 
-Freqtrade spot accumulation strategy for **BTC/EUR** — one pair, one
-never-closing trade, ~100 EUR/month.
+Freqtrade spot accumulation strategy for **BTC/EURC** on Binance spot — one
+pair, one never-closing trade, ~100 EURC/month.
+
+EURC (Circle's euro stablecoin) is the quote currency because it carries more
+volume than BTC/EUR on Binance. It is pegged 1:1 to EUR, so every amount below
+reads the same as it would in euros.
 
 ---
 
@@ -52,7 +56,7 @@ into the container.
 
 | Run configuration | What it does |
 | --- | --- |
-| `1 Download data` | Fetches 1h/1d/1w OHLCV from 2018 |
+| `1 Download data` | Fetches 1h/1d/1w OHLCV for BTC/EURC + BTC/EUR from 2018 |
 | `2 Backtest` | Backtest with a monthly breakdown |
 | `3 Backtest show` | Re-prints the last backtest report |
 | `4 Hyperopt` | Optimises the `buy` + `sell` spaces, 200 epochs |
@@ -129,7 +133,7 @@ variables that override `config.json` at runtime.
 
 | Block | What it does |
 | --- | --- |
-| Weekly budget | 23 EUR/week from Monday 10:00 Europe/Vienna: 15 EUR base buy (5 EUR during a pump), the rest to a virtual EUR reserve. Catch-up if the slot is missed |
+| Weekly budget | 23 EURC/week from Monday 10:00 Europe/Vienna: 15 EURC base buy (5 EURC during a pump), the rest to a virtual EURC reserve. Catch-up if the slot is missed |
 | Support buys | Reserve tranches at the last confirmed **daily** (S1) and **weekly** (S2) swing low; a support counts as hit when price wicks into it and holds |
 | Discount ladder | The further BTC trades below the 200D SMA, the bigger the tranche (up to 2×) |
 | Pump protection | Smaller base buy and no support buys while BTC is stretched above the 200D SMA |
@@ -145,7 +149,14 @@ variables that override `config.json` at runtime.
   indicator is the 200-day SMA on the 1d informative. **Backtests need that
   much history before the requested timerange**, so download from 2018 even if
   you only backtest from 2020.
-- The EUR reserve is **virtual**: the strategy assumes 23 EUR/week is actually
+- **Backtest on BTC/EUR, trade live on BTC/EURC.** BTC/EURC is a much newer
+  Binance listing and does not have enough history for a 200-day SMA plus a
+  multi-year backtest. EURC is pegged 1:1 to EUR, so BTC/EUR is the right
+  proxy series. `make download-data` fetches both pairs; to backtest the long
+  series, temporarily set `pair_whitelist` to `["BTC/EUR"]` and
+  `stake_currency` to `"EUR"` in `user_data/config.json`, then switch back
+  before going live.
+- The EURC reserve is **virtual**: the strategy assumes 23 EURC/week is actually
   deposited. Every order is capped by the real free balance, and the reserve is
   mirrored to `user_data/btc_dca_swing_state.json` so it survives a trade being
   closed or reset.

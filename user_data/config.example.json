@@ -3,7 +3,7 @@
     "_comment": "Copy to user_data/config.json (git-ignored) and edit. Secrets are injected from .env in Docker. Single pair, single trade, spot, dry_run first.",
 
     "max_open_trades": 1,
-    "stake_currency": "EUR",
+    "stake_currency": "EURC",
     "stake_amount": 15,
     "tradable_balance_ratio": 1.0,
     "available_capital": 1000,
@@ -67,7 +67,7 @@
         "ccxt_config": {},
         "ccxt_async_config": {},
         "pair_whitelist": [
-            "BTC/EUR"
+            "BTC/EURC"
         ],
         "pair_blacklist": []
     },

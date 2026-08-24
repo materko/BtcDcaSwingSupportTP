@@ -10,6 +10,10 @@ CONFIG := user_data/config.json
 USERDIR := user_data
 TIMERANGE ?= 20200101-
 TIMEFRAMES ?= 1h 1d 1w
+# BTC/EUR is fetched as well: it has far more history than the newer
+# BTC/EURC listing, and EURC is 1:1 with EUR, so it is the better series
+# for long backtests. Override with e.g. `make download-data PAIRS=BTC/EURC`.
+PAIRS ?= BTC/EURC BTC/EUR
 
 ifeq ($(OS),Windows_NT)
 	VENV_BIN := .venv/Scripts
@@ -57,9 +61,9 @@ format: ## Format with black and auto-fix with ruff
 # ----------------------------------------------------------------------
 # FREQTRADE
 # ----------------------------------------------------------------------
-download-data: ## Download OHLCV data (TIMERANGE=20180101-)
+download-data: ## Download OHLCV data (PAIRS="BTC/EURC BTC/EUR" TIMERANGE=20180101-)
 	$(FT) download-data --userdir $(USERDIR) --config $(CONFIG) \
-		-t $(TIMEFRAMES) --timerange $(TIMERANGE)
+		--pairs $(PAIRS) -t $(TIMEFRAMES) --timerange $(TIMERANGE)
 
 backtest: ## Backtest the strategy (TIMERANGE=20200101-)
 	$(FT) backtesting --userdir $(USERDIR) --config $(CONFIG) \
@@ -104,7 +108,7 @@ docker-test: ## Run the unit tests inside the container
 
 docker-download-data: config ## Download OHLCV data via the container
 	docker compose run --rm freqtrade download-data \
-		-t $(TIMEFRAMES) --timerange $(TIMERANGE)
+		--pairs $(PAIRS) -t $(TIMEFRAMES) --timerange $(TIMERANGE)
 
 docker-backtest: config ## Backtest via the container
 	docker compose run --rm freqtrade backtesting \

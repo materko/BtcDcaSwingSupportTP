@@ -8,7 +8,7 @@ Run from a Freqtrade virtualenv:
 
 They cover the parts that used to be silently wrong:
   * confirmed pivots really are lookahead-free
-  * the weekly 23 EUR budget is conserved in every branch
+  * the weekly 23 EURC budget is conserved in every branch
   * a missed Monday slot is caught up later in the week
   * take profit sells a fraction of the POSITION, not of the cost basis
   * the reserve is never stuck below the exchange minimum
@@ -43,7 +43,7 @@ class FakeOrder:
 
 
 class FakeTrade:
-    def __init__(self, pair="BTC/EUR", amount=1.0):
+    def __init__(self, pair="BTC/EURC", amount=1.0):
         self.pair = pair
         self.amount = amount
         self.stake_amount = 100.0
@@ -63,10 +63,10 @@ class FakeTrade:
 
 
 MIN_CONFIG = {
-    "stake_currency": "EUR",
+    "stake_currency": "EURC",
     "max_open_trades": 1,
     "position_stacking": False,
-    "exchange": {"name": "binance", "pair_whitelist": ["BTC/EUR"]},
+    "exchange": {"name": "binance", "pair_whitelist": ["BTC/EURC"]},
     "runmode": "backtest",
 }
 
@@ -147,7 +147,7 @@ def test_discount_multiplier(strategy):
 
 def test_tranche_deploys_whole_reserve_instead_of_getting_stuck(strategy):
     """
-    reserve * s1_ratio would be 3 EUR, which is under the Binance minimum.
+    reserve * s1_ratio would be 3 EURC, which is under the Binance minimum.
     The old code returned nothing and the reserve stayed stuck forever.
     """
     stake = strategy._tranche(
@@ -232,7 +232,7 @@ def test_weekly_budget_does_not_fire_before_the_slot(strategy):
 
 
 def test_weekly_budget_below_min_stake_moves_everything_to_reserve(strategy):
-    """The old code marked the week done and dropped the 15 EUR entirely."""
+    """The old code marked the week done and dropped the 15 EURC entirely."""
     trade = FakeTrade()
     result = _budget(strategy, trade, MONDAY_12_VIENNA, min_stake=50.0)
 
@@ -245,9 +245,9 @@ def test_weekly_budget_reconciles_actual_fill(strategy):
     stake, tag = _budget(strategy, trade, MONDAY_12_VIENNA)
     assert stake == pytest.approx(15.0)
 
-    # Only 14.20 EUR really got filled.
+    # Only 14.20 EURC really got filled.
     order = FakeOrder(cost=14.20, tag=tag, side="buy")
-    strategy.order_filled("BTC/EUR", trade, order, MONDAY_12_VIENNA)
+    strategy.order_filled("BTC/EURC", trade, order, MONDAY_12_VIENNA)
 
     # 8.00 reserved at signal time + 0.80 unspent = 8.80; total is still 23.
     assert strategy._get_reserve(trade) == pytest.approx(8.80)
@@ -259,7 +259,7 @@ def test_weekly_budget_refunds_a_never_filled_base_buy(strategy):
     _budget(strategy, trade, MONDAY_12_VIENNA)
     assert strategy._get_reserve(trade) == pytest.approx(8.0)
 
-    # The order never fills; next week the 15 EUR is refunded to the reserve
+    # The order never fills; next week the 15 EURC is refunded to the reserve
     # on top of that week's own contribution.
     next_monday = datetime(2025, 1, 13, 11, 0, tzinfo=timezone.utc)
     _budget(strategy, trade, next_monday)
@@ -275,7 +275,7 @@ def test_support_buy_deducts_actual_fill_from_reserve(strategy):
     strategy._store_cash(trade, reserve=50.0)
 
     order = FakeOrder(cost=20.0, tag="dca_s2_202502", side="buy")
-    strategy.order_filled("BTC/EUR", trade, order, MONDAY_12_VIENNA)
+    strategy.order_filled("BTC/EURC", trade, order, MONDAY_12_VIENNA)
 
     assert strategy._get_reserve(trade) == pytest.approx(30.0)
 
@@ -285,7 +285,7 @@ def test_reserve_never_goes_negative(strategy):
     strategy._store_cash(trade, reserve=5.0)
 
     order = FakeOrder(cost=20.0, tag="dca_s1_202502", side="buy")
-    strategy.order_filled("BTC/EUR", trade, order, MONDAY_12_VIENNA)
+    strategy.order_filled("BTC/EURC", trade, order, MONDAY_12_VIENNA)
 
     assert strategy._get_reserve(trade) == pytest.approx(0.0)
 
@@ -308,8 +308,8 @@ def _tp(strategy, trade, sold_cycle=0.0, profit=0.6, rate=100_000.0, hard=True):
 
 def test_hard_tp_sells_a_fraction_of_the_position_not_the_cost_basis(strategy):
     """
-    trade.amount = 1 BTC at 100k -> 15% of the POSITION is 15 000 EUR.
-    The old code sold 0.15 * stake_amount (100 EUR) = 15 EUR, i.e. it used
+    trade.amount = 1 BTC at 100k -> 15% of the POSITION is 15 000 EURC.
+    The old code sold 0.15 * stake_amount (100 EURC) = 15 EURC, i.e. it used
     the cost basis and released only ~10% of the coins at +50% profit.
     """
     trade = FakeTrade(amount=1.0)
@@ -360,7 +360,7 @@ def test_tp_skipped_when_the_slice_is_below_min_stake(strategy):
         tp_soft_signal=False,
         tp_hard_signal=True,
         sold_cycle=0.0,
-        current_exit_rate=20.0,   # position worth 20 EUR, 15% = 3 EUR
+        current_exit_rate=20.0,   # position worth 20 EURC, 15% = 3 EURC
         current_exit_profit=0.6,
         min_stake=5.0,
     )
@@ -383,7 +383,7 @@ def test_tp_fill_splits_proceeds_between_bank_and_reserve(strategy):
 
     when = datetime(2025, 1, 6, 11, 0, tzinfo=timezone.utc)
     order = FakeOrder(cost=1000.0, tag="tp_hard_202502", side="sell")
-    strategy.order_filled("BTC/EUR", trade, order, when)
+    strategy.order_filled("BTC/EURC", trade, order, when)
 
     net = 1000.0 * (1 - 0.001)
     share = float(strategy.tp_profit_bank_ratio.value)
@@ -400,7 +400,7 @@ def test_tp_fill_splits_proceeds_between_bank_and_reserve(strategy):
 def test_initial_entry_seeds_the_weekly_reserve(strategy):
     trade = FakeTrade()
     order = FakeOrder(cost=15.0, tag="initial_monday", side="buy")
-    strategy.order_filled("BTC/EUR", trade, order, MONDAY_12_VIENNA)
+    strategy.order_filled("BTC/EURC", trade, order, MONDAY_12_VIENNA)
 
     assert strategy._get_reserve(trade) == pytest.approx(8.0)
     assert strategy._get_int(trade, "last_budget_week", 0) == 202502
@@ -409,7 +409,7 @@ def test_initial_entry_seeds_the_weekly_reserve(strategy):
 def test_initial_entry_during_pump_seeds_more_reserve(strategy):
     trade = FakeTrade()
     order = FakeOrder(cost=5.0, tag="initial_monday", side="buy")
-    strategy.order_filled("BTC/EUR", trade, order, MONDAY_12_VIENNA)
+    strategy.order_filled("BTC/EURC", trade, order, MONDAY_12_VIENNA)
 
     assert strategy._get_reserve(trade) == pytest.approx(18.0)
 

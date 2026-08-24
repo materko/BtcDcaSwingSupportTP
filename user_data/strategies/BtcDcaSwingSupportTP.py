@@ -3,17 +3,17 @@
 BtcDcaSwingSupportTP
 ====================
 
-Freqtrade spot accumulation strategy for BTC/EUR.
+Freqtrade spot accumulation strategy for BTC/EURC.
 
 Core logic
 ----------
-- Budget target: ~100 EUR/month (23 EUR/week).
+- Budget target: ~100 EURC/month (23 EURC/week).
   * from Monday 10:00 Europe/Vienna onward (with catch-up if the slot is
     missed for any reason):
-      - normal/stress: 15 EUR base BTC buy
-      - pump: 5 EUR base BTC buy
-      - whatever is NOT spent out of the 23 EUR weekly budget goes to the
-        virtual EUR reserve, so a weekly contribution can never evaporate
+      - normal/stress: 15 EURC base BTC buy
+      - pump: 5 EURC base BTC buy
+      - whatever is NOT spent out of the 23 EURC weekly budget goes to the
+        virtual EURC reserve, so a weekly contribution can never evaporate
 - Support accumulation:
   * S1 = latest confirmed daily swing low
   * S2 = latest confirmed weekly swing low
@@ -26,7 +26,7 @@ Core logic
   * if the reserve is not deployed for `reserve_idle_weeks`, a fallback
     tranche is deployed anyway so cash does not sit idle forever
 - Pump protection:
-  * reduce the base buy from 15 EUR to 5 EUR and pause support buys while
+  * reduce the base buy from 15 EURC to 5 EURC and pause support buys while
     BTC is strongly overextended above the 200D SMA
 - Profit realization:
   * soft TP from +30% trade profit when BTC is overextended: sell 10% of
@@ -40,7 +40,7 @@ Core logic
 
 IMPORTANT
 ---------
-- Designed for Binance SPOT BTC/EUR, ONE pair, ONE trade.
+- Designed for Binance SPOT BTC/EURC, ONE pair, ONE trade.
 - Use dry_run first.
 - This is an accumulation/risk-management system, not a claim of
   guaranteed returns.
@@ -109,7 +109,7 @@ class BtcDcaSwingSupportTP(IStrategy):
     # WEEKLY BUDGET
     # ------------------------------------------------------------------
     # Average weekly contribution:
-    # 15 + 8 = 23 EUR -> ~99.7 EUR per average month (52/12 weeks).
+    # 15 + 8 = 23 EURC -> ~99.7 EURC per average month (52/12 weeks).
     base_buy_eur_normal = 15.0
     base_buy_eur_pump = 5.0
     reserve_add_eur = 8.0
@@ -313,7 +313,7 @@ class BtcDcaSwingSupportTP(IStrategy):
             logger.warning(
                 "BtcDcaSwingSupportTP is designed for max_open_trades=1 "
                 "(currently %s). Every additional trade keeps its own, "
-                "independent EUR reserve.",
+                "independent cash reserve.",
                 max_open,
             )
 
@@ -393,14 +393,19 @@ class BtcDcaSwingSupportTP(IStrategy):
             )
         return Series(default, index=dataframe.index, dtype="float64")
 
+    @property
+    def _quote_currency(self) -> str:
+        """Configured stake currency (EURC by default; EUR works the same)."""
+        return str(self.config.get("stake_currency", "EURC"))
+
     def _base_buy_amount(self, pump: bool) -> float:
         return float(self.base_buy_eur_pump if pump else self.base_buy_eur_normal)
 
     def _free_stake(self) -> float:
         """
-        Actually available quote balance (EUR), or +inf when unknown.
+        Actually available quote balance (EURC), or +inf when unknown.
 
-        The reserve is virtual: nothing guarantees that the EUR it claims
+        The reserve is virtual: nothing guarantees that the EURC it claims
         to hold has really been deposited. Every stake is therefore capped
         by the real free balance.
         """
@@ -412,7 +417,7 @@ class BtcDcaSwingSupportTP(IStrategy):
     @staticmethod
     def _filled_quote_value(order: Order) -> float:
         """
-        Actual filled quote value (EUR for BTC/EUR), gross of fees.
+        Actual filled quote value (EURC for BTC/EURC), gross of fees.
         Prefer safe_cost, fall back to filled * average/safe_price.
         """
         try:
@@ -429,7 +434,7 @@ class BtcDcaSwingSupportTP(IStrategy):
 
     def _net_sell_proceeds(self, trade: Trade, order: Order) -> float:
         """
-        Net EUR received from a sell.
+        Net EURC received from a sell.
 
         On Binance spot the sell fee is charged in the quote currency, so
         the reserve has to be credited with cost * (1 - fee); otherwise the
@@ -444,10 +449,10 @@ class BtcDcaSwingSupportTP(IStrategy):
 
     def _spent_quote(self, trade: Trade, order: Order) -> float:
         """
-        EUR actually spent on a buy.
+        EURC actually spent on a buy.
 
         On Binance spot the buy fee is charged in the base currency (you
-        simply receive slightly less BTC), so the EUR outflow equals cost.
+        simply receive slightly less BTC), so the EURC outflow equals cost.
         """
         return max(0.0, self._filled_quote_value(order))
 
@@ -1065,7 +1070,7 @@ class BtcDcaSwingSupportTP(IStrategy):
 
         The slot used to be one single exact hour. If the bot was
         restarting, had an open order, or happened to be taking profit at
-        that very hour, the whole week (the buy AND the 8 EUR reserve) was
+        that very hour, the whole week (the buy AND the 8 EURC reserve) was
         silently lost forever. The slot is now "any time from Monday 10:00
         until the end of the ISO week, exactly once".
         """
@@ -1090,9 +1095,10 @@ class BtcDcaSwingSupportTP(IStrategy):
         planned_stake = self._get_float(trade, "budget_planned_stake", 0.0)
         if planned_stake > 0 and planned_week != week_id:
             logger.info(
-                "%s: refunding %.2f EUR of an unspent base buy from week %s.",
+                "%s: refunding %.2f %s of an unspent base buy from week %s.",
                 trade.pair,
                 planned_stake,
+                self._quote_currency,
                 planned_week,
             )
             reserve += planned_stake
@@ -1108,10 +1114,11 @@ class BtcDcaSwingSupportTP(IStrategy):
             # goes to the reserve instead of disappearing from the plan.
             logger.info(
                 "%s: base buy of %.2f is below min_stake - moving the full "
-                "weekly budget of %.2f EUR to the reserve.",
+                "weekly budget of %.2f %s to the reserve.",
                 trade.pair,
                 stake,
                 budget,
+                self._quote_currency,
             )
             self._store_cash(trade, reserve=reserve + budget)
             self._set_if_changed(trade, "last_budget_week", week_id)
@@ -1145,7 +1152,7 @@ class BtcDcaSwingSupportTP(IStrategy):
 
         Three fixes vs. the original:
         1. The sold fraction is a fraction of the POSITION (trade.amount),
-           not of the cost basis. Selling `0.15 * stake_amount` EUR at a
+           not of the cost basis. Selling `0.15 * stake_amount` EURC at a
            +50% profit only released ~10% of the coins, so the "max 35% per
            cycle" cap was being tracked in the wrong unit - and drifted
            further with every partial exit, because Freqtrade shrinks
@@ -1216,12 +1223,13 @@ class BtcDcaSwingSupportTP(IStrategy):
             self._set_if_changed(trade, "tp_planned_week", week_id)
 
             logger.info(
-                "%s: %s - selling %.2f%% of the position (%.2f EUR) "
+                "%s: %s - selling %.2f%% of the position (%.2f %s) "
                 "at a profit of %.2f%%.",
                 trade.pair,
                 name,
                 fraction * 100.0,
                 stake_to_sell,
+                self._quote_currency,
                 current_exit_profit * 100.0,
             )
             return -float(stake_to_sell), f"{name}_{week_id}"
@@ -1258,10 +1266,11 @@ class BtcDcaSwingSupportTP(IStrategy):
 
         logger.info(
             "%s: reserve idle for %d weeks - deploying a fallback tranche "
-            "of %.2f EUR.",
+            "of %.2f %s.",
             trade.pair,
             idle_weeks,
             stake,
+            self._quote_currency,
         )
         self._set_if_changed(trade, "last_deploy_week", week_id)
         return float(stake), f"dca_idle_{week_id}"
@@ -1310,11 +1319,13 @@ class BtcDcaSwingSupportTP(IStrategy):
                     profit_bank, float(carried.get("profit_bank_eur", 0.0) or 0.0)
                 )
                 logger.info(
-                    "%s: adopted a carried-over reserve of %.2f EUR "
-                    "(bank %.2f EUR).",
+                    "%s: adopted a carried-over reserve of %.2f %s "
+                    "(bank %.2f %s).",
                     pair,
                     reserve,
+                    self._quote_currency,
                     profit_bank,
+                    self._quote_currency,
                 )
 
             # Derive the reserve increment from what was REALLY spent, so
@@ -1345,7 +1356,7 @@ class BtcDcaSwingSupportTP(IStrategy):
 
         # --------------------------------------------------------------
         # SUPPORT / FALLBACK BUYS
-        # Deduct the ACTUAL filled EUR value from the reserve.
+        # Deduct the ACTUAL filled EURC value from the reserve.
         # --------------------------------------------------------------
         if side == trade.entry_side and (
             tag.startswith("dca_s1_")
