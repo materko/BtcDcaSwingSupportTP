@@ -62,6 +62,71 @@ def baseline(px: pd.DataFrame, weekly: float) -> pd.DataFrame:
     return slot[["date", "close", "cum_btc", "cum_spent"]]
 
 
+def calendar_seller(px: pd.DataFrame, weekly: float, every: int,
+                    frac: float, recycle: float = 0.0) -> dict:
+    """
+    Weekly DCA that sells `frac` of the holding every `every` weeks,
+    price-blind, recycling `recycle` of the proceeds into the next buy.
+
+    This is the benchmark that actually matters. Plain DCA never sells at
+    all, so comparing total value against it only says something at one
+    particular price. A price-blind seller gives up the same exposure as
+    the strategy does, which isolates whether the SIGNAL is worth
+    anything.
+    """
+    d = px.copy()
+    loc = d["date"].dt.tz_convert(VIENNA)
+    iso = loc.dt.isocalendar()
+    d["wk"] = iso.year * 100 + iso.week
+    slots = d[(loc.dt.weekday == 0) & (loc.dt.hour == 10)].drop_duplicates("wk")
+    slots = slots.reset_index(drop=True)
+    closes = px["close"].to_numpy()
+    final = float(closes[-1])
+
+    btc = cash = pot = 0.0
+    bq = bb = sq = sb = 0.0
+    sells = []
+    for i, r in slots.iterrows():
+        spend = weekly + pot
+        pot = 0.0
+        amt = spend / r.close * (1 - FEE)
+        btc += amt
+        bq += spend
+        bb += amt
+        if every and i > 0 and i % every == 0 and btc > 0:
+            s = btc * frac
+            proceeds = s * r.close * (1 - FEE)
+            btc -= s
+            sq += proceeds
+            sb += s
+            pot += proceeds * recycle
+            cash += proceeds * (1 - recycle)
+            sells.append(r.close)
+    return {
+        "btc": btc, "cash": cash + pot, "value": btc * final + cash + pot,
+        "sells": len(sells), "vwap_buy": bq / bb,
+        "vwap_sell": (sq / sb) if sb else float("nan"),
+        "sell_pct": float(np.mean([(closes < p).mean() * 100 for p in sells]))
+        if sells else float("nan"),
+    }
+
+
+def match_calendar(px: pd.DataFrame, weekly: float, every: int,
+                   target_btc: float, recycle: float = 0.0) -> dict:
+    """Bisect the sold fraction so the calendar seller ends with
+    `target_btc`, i.e. it gives up exactly as much BTC as the strategy."""
+    lo, hi = 0.0, 1.0
+    for _ in range(70):
+        mid = (lo + hi) / 2
+        if calendar_seller(px, weekly, every, mid, recycle)["btc"] > target_btc:
+            lo = mid
+        else:
+            hi = mid
+    out = calendar_seller(px, weekly, every, (lo + hi) / 2, recycle)
+    out["frac"] = (lo + hi) / 2
+    return out
+
+
 def orders_of(path: Path) -> pd.DataFrame:
     """Read the trade orders straight out of the exported zip.
 
@@ -152,6 +217,8 @@ def main(argv=None) -> int:
     ap.add_argument("--weekly", type=float, default=26.0)
     ap.add_argument("--periods", action="store_true", help="also break down by period")
     ap.add_argument("--start", default="2019-01-01", help="first tradeable date")
+    ap.add_argument("--calendar", action="store_true",
+                    help="add price-blind calendar sellers matched on final BTC")
     a = ap.parse_args(argv)
 
     px = load_prices(a.pair_slug, a.start)
@@ -182,6 +249,22 @@ def main(argv=None) -> int:
               f"{r['cash']:>10,.0f}{r['value']:>10,.0f}"
               f"{r['vs_base_btc']:>+11.1%}{r['vs_base_value']:>+12.1%}"
               f"{r['sell_pct']:>9.0f}%")
+
+    if a.calendar and results:
+        target = results[0]["btc"]
+        print()
+        print("PRICE-BLIND CALENDAR SELLERS, matched to end with the same BTC "
+              f"({target:.4f})")
+        print(f"  {'variant':<32}{'sells':>6}{'sell VWAP':>11}{'sell pct':>10}"
+              f"{'cash':>10}{'value':>10}")
+        for every, lab in ((13, "quarterly"), (26, "semi-annual")):
+            for rec, rl in ((0.0, "hold cash"), (0.5, "recycle 50%")):
+                c = match_calendar(px, a.weekly, every, target, rec)
+                print(f"  {lab + ', ' + rl:<32}{c['sells']:>6}{c['vwap_sell']:>11,.0f}"
+                      f"{c['sell_pct']:>9.0f}%{c['cash']:>10,.0f}{c['value']:>10,.0f}")
+        for r in results:
+            print(f"  {r['name'][:30]:<32}{r['sells']:>6}{r['vwap_sell']:>11,.0f}"
+                  f"{r['sell_pct']:>9.0f}%{r['cash']:>10,.0f}{r['value']:>10,.0f}")
 
     if a.periods:
         for r_i, f in enumerate(a.exports):
