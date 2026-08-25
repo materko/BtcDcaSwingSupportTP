@@ -16,7 +16,7 @@ They cover the parts that used to be silently wrong:
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -55,6 +55,7 @@ class FakeTrade:
         self.fee_close = 0.001
         self.has_open_orders = False
         self.nr_of_successful_entries = 1
+        self.open_date_utc = datetime(2020, 1, 6, tzinfo=timezone.utc)
         self._data = {}
 
     def get_custom_data(self, key, default=None):
@@ -316,7 +317,14 @@ def test_reserve_never_goes_negative(strategy):
 # ----------------------------------------------------------------------
 # TAKE PROFIT
 # ----------------------------------------------------------------------
-def _tp(strategy, trade, sold_cycle=0.0, profit=0.6, rate=100_000.0, hard=True):
+NOW = datetime(2025, 1, 6, 11, 0, tzinfo=timezone.utc)
+
+
+def _tp(strategy, trade, sold_cycle=0.0, profit=0.6, rate=100_000.0, hard=True,
+        near_high=True, dev=1.0, scale=False, now=NOW):
+    """dev=1.0 and scale=False keep the raw fraction, so the sizing
+    assertions stay about position-vs-cost-basis, not about the ladder."""
+    strategy.tp_scale_with_extension.value = scale
     return strategy._take_profit(
         trade=trade,
         week_id=202502,
@@ -326,6 +334,9 @@ def _tp(strategy, trade, sold_cycle=0.0, profit=0.6, rate=100_000.0, hard=True):
         current_exit_rate=rate,
         current_exit_profit=profit,
         min_stake=5.0,
+        near_cycle_high=near_high,
+        dev_sma200=dev,
+        current_time=now,
     )
 
 
@@ -402,7 +413,7 @@ def test_tp_week_is_only_locked_after_the_order_fills(strategy):
 
 def test_tp_fill_splits_proceeds_between_bank_and_reserve(strategy):
     trade = FakeTrade(amount=1.0)
-    _tp(strategy, trade)
+    _tp(strategy, trade, scale=False)
 
     when = datetime(2025, 1, 6, 11, 0, tzinfo=timezone.utc)
     order = FakeOrder(cost=1000.0, tag="tp_hard_202502", side="sell")
@@ -415,6 +426,89 @@ def test_tp_fill_splits_proceeds_between_bank_and_reserve(strategy):
     assert strategy._get_reserve(trade) == pytest.approx(net * (1 - share))
     assert strategy._get_float(trade, "tp_cycle_sold", 0.0) == pytest.approx(0.15)
     assert strategy._get_int(trade, "last_tp_week", 0) == 202502
+
+
+# ----------------------------------------------------------------------
+# TAKE PROFIT TIMING GATES
+# ----------------------------------------------------------------------
+def test_cycle_high_gate_blocks_a_sell_far_below_the_cycle_high(strategy):
+    """The 2019/2020 exits fired in the 5th-24th price percentile."""
+    trade = FakeTrade(amount=1.0)
+    assert _tp(strategy, trade, near_high=False) is None
+
+
+def test_cycle_high_gate_allows_a_sell_near_the_cycle_high(strategy):
+    trade = FakeTrade(amount=1.0)
+    assert _tp(strategy, trade, near_high=True) is not None
+
+
+def test_cycle_high_gate_can_be_disabled(strategy):
+    strategy.tp_require_cycle_high.value = False
+    trade = FakeTrade(amount=1.0)
+    assert _tp(strategy, trade, near_high=False) is not None
+
+
+def test_maturity_gate_blocks_a_young_position(strategy):
+    """Off by default (measured as redundant), so enable it explicitly."""
+    strategy.tp_min_position_weeks.value = 26
+    trade = FakeTrade(amount=1.0)
+    trade.open_date_utc = NOW - timedelta(weeks=4)
+    assert _tp(strategy, trade) is None
+
+
+def test_maturity_gate_allows_a_mature_position(strategy):
+    strategy.tp_min_position_weeks.value = 26
+    trade = FakeTrade(amount=1.0)
+    trade.open_date_utc = NOW - timedelta(weeks=60)
+    assert _tp(strategy, trade) is not None
+
+
+def test_maturity_gate_can_be_disabled(strategy):
+    strategy.tp_min_position_weeks.value = 0
+    trade = FakeTrade(amount=1.0)
+    trade.open_date_utc = NOW - timedelta(weeks=1)
+    assert _tp(strategy, trade) is not None
+
+
+def test_extension_scale_is_floor_at_the_soft_threshold(strategy):
+    strategy.tp_scale_with_extension.value = True
+    dev = float(strategy.tp_soft_dev_above_sma200.value)
+    assert strategy._tp_extension_scale(dev) == pytest.approx(
+        float(strategy.tp_scale_min_mult.value)
+    )
+
+
+def test_extension_scale_is_full_deep_into_mania(strategy):
+    strategy.tp_scale_with_extension.value = True
+    assert strategy._tp_extension_scale(
+        float(strategy.tp_scale_full_dev.value)
+    ) == pytest.approx(1.0)
+    assert strategy._tp_extension_scale(5.0) == pytest.approx(1.0)
+
+
+def test_extension_scale_is_monotonic_and_bounded(strategy):
+    strategy.tp_scale_with_extension.value = True
+    floor = float(strategy.tp_scale_min_mult.value)
+    vals = [strategy._tp_extension_scale(d) for d in np.linspace(-1, 3, 60)]
+    assert all(floor - 1e-9 <= v <= 1.0 + 1e-9 for v in vals)
+    assert all(b >= a - 1e-9 for a, b in zip(vals, vals[1:]))
+    assert strategy._tp_extension_scale(float("nan")) == pytest.approx(floor)
+
+
+def test_extension_scale_off_returns_one(strategy):
+    strategy.tp_scale_with_extension.value = False
+    assert strategy._tp_extension_scale(0.0) == 1.0
+    assert strategy._tp_extension_scale(float("nan")) == 1.0
+
+
+def test_scaled_hard_tp_sells_less_when_barely_overextended(strategy):
+    trade = FakeTrade(amount=1.0)
+    dev = float(strategy.tp_soft_dev_above_sma200.value)
+    stake, _ = _tp(strategy, trade, dev=dev, scale=True)
+    expected = 100_000.0 * float(strategy.tp_hard_fraction.value) * float(
+        strategy.tp_scale_min_mult.value
+    )
+    assert stake == pytest.approx(-expected)
 
 
 # ----------------------------------------------------------------------

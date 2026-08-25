@@ -70,7 +70,13 @@ from pandas import DataFrame, Series
 from zoneinfo import ZoneInfo
 
 from freqtrade.persistence import Order, Trade
-from freqtrade.strategy import DecimalParameter, IntParameter, IStrategy, informative
+from freqtrade.strategy import (
+    BooleanParameter,
+    DecimalParameter,
+    IntParameter,
+    IStrategy,
+    informative,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -273,6 +279,53 @@ class BtcDcaSwingSupportTP(IStrategy):
     )
 
     # ------------------------------------------------------------------
+    # TAKE PROFIT TIMING GATES
+    # ------------------------------------------------------------------
+    # Every other TP condition is RELATIVE (stretched vs the 200D SMA,
+    # RSI, profit on the average cost basis). Early in a cycle those are
+    # trivially satisfied at prices that later look like the bottom - the
+    # 2019 and 2020 exits fired in the 5th-24th percentile of the whole
+    # price history and left 141-400% on the table within 180 days.
+    #
+    # The gates below add the missing ABSOLUTE / STRUCTURAL context.
+
+    # Only sell when price is near the high of the last N days.
+    tp_require_cycle_high = BooleanParameter(
+        default=True, space="sell", optimize=True
+    )
+    tp_cycle_high_ratio = DecimalParameter(
+        0.60, 1.00, default=0.90, decimals=2, space="sell", optimize=True
+    )
+    tp_cycle_high_days = IntParameter(
+        120, 1095, default=730, space="sell", optimize=True
+    )
+
+    # Do not take profit out of a position that has barely started
+    # accumulating - a young DCA position clears +30% far too easily.
+    # MEASURED: with the cycle-high gate on, this changes nothing at all
+    # (the 2019 exits it would block are already blocked), so it defaults
+    # to off. Kept as a hyperopt knob rather than dead code.
+    tp_min_position_weeks = IntParameter(
+        0, 104, default=0, space="sell", optimize=True
+    )
+
+    # Scale the sold fraction with how extreme the extension is: a small
+    # slice at the soft threshold, the full fraction deep into mania.
+    # MEASURED: this is a preference dial, not an edge. It keeps more BTC
+    # (0.180 vs 0.160 on BTC/USDT 2019-2026) at the cost of less cash, so
+    # it helps if BTC ends high and hurts if it ends low. Off by default;
+    # turn it on if you would rather hold coins than realised cash.
+    tp_scale_with_extension = BooleanParameter(
+        default=False, space="sell", optimize=True
+    )
+    tp_scale_full_dev = DecimalParameter(
+        0.30, 1.20, default=0.60, decimals=2, space="sell", optimize=True
+    )
+    tp_scale_min_mult = DecimalParameter(
+        0.10, 1.00, default=0.35, decimals=2, space="sell", optimize=True
+    )
+
+    # ------------------------------------------------------------------
     # PLOTTING
     # ------------------------------------------------------------------
     plot_config = {
@@ -311,6 +364,7 @@ class BtcDcaSwingSupportTP(IStrategy):
         "tp_hard_signal",
         "tp_reset",
         "dev_sma200",
+        "near_cycle_high",
     )
 
     # ------------------------------------------------------------------
@@ -671,6 +725,21 @@ class BtcDcaSwingSupportTP(IStrategy):
             cooled.rolling(window).min().fillna(0) >= 1
         ).astype("int")
 
+        # --------------------------------------------------------------
+        # CYCLE HIGH
+        # Freqtrade widens the 1d informative by startup_candle_count DAYS
+        # (~13.7 years), so this rolling window sees the full downloaded
+        # history, not just the backtest timerange.
+        # --------------------------------------------------------------
+        high_window = max(1, int(self.tp_cycle_high_days.value))
+        dataframe["cycle_high"] = (
+            dataframe["close"].rolling(high_window, min_periods=30).max()
+        )
+        dataframe["near_cycle_high"] = (
+            dataframe["close"]
+            >= dataframe["cycle_high"] * self.tp_cycle_high_ratio.value
+        ).astype("int")
+
         # Weekly swing low + weekly RSI, derived from this same daily frame.
         dataframe = self._weekly_from_daily(dataframe)
 
@@ -856,6 +925,13 @@ class BtcDcaSwingSupportTP(IStrategy):
 
         dataframe["tp_reset"] = (dataframe["tp_cooled_live"] > 0).astype("int")
 
+        dataframe["near_cycle_high"] = (
+            self._series_or_default(dataframe, "near_cycle_high_1d", 1.0)
+            .ffill()
+            .fillna(1.0)
+            > 0
+        ).astype("int")
+
         # --------------------------------------------------------------
         # LOCAL CLOCK
         # --------------------------------------------------------------
@@ -1038,6 +1114,7 @@ class BtcDcaSwingSupportTP(IStrategy):
         tp_soft_signal = bool(last.get("tp_soft_signal_conf", 0))
         tp_hard_signal = bool(last.get("tp_hard_signal_conf", 0))
         tp_reset = bool(last.get("tp_reset_conf", 0))
+        near_cycle_high = bool(last.get("near_cycle_high_conf", 0))
 
         try:
             dev_sma200 = float(last.get("dev_sma200_conf", np.nan))
@@ -1085,6 +1162,9 @@ class BtcDcaSwingSupportTP(IStrategy):
             current_exit_rate=current_exit_rate,
             current_exit_profit=current_exit_profit,
             min_stake=min_stake,
+            near_cycle_high=near_cycle_high,
+            dev_sma200=dev_sma200,
+            current_time=current_time,
         )
         if tp_order is not None:
             return tp_order
@@ -1232,6 +1312,25 @@ class BtcDcaSwingSupportTP(IStrategy):
     # ------------------------------------------------------------------
     # TAKE PROFIT
     # ------------------------------------------------------------------
+    def _tp_extension_scale(self, dev_sma200: float) -> float:
+        """
+        Sell a small slice when barely overextended, the full fraction
+        deep into mania. Linear between the soft TP threshold and
+        `tp_scale_full_dev`.
+        """
+        if not self.tp_scale_with_extension.value:
+            return 1.0
+
+        lo = float(self.tp_soft_dev_above_sma200.value)
+        hi = float(self.tp_scale_full_dev.value)
+        floor = float(self.tp_scale_min_mult.value)
+
+        if not np.isfinite(dev_sma200) or hi <= lo:
+            return floor
+        t = (float(dev_sma200) - lo) / (hi - lo)
+        t = min(1.0, max(0.0, t))
+        return floor + (1.0 - floor) * t
+
     def _take_profit(
         self,
         trade: Trade,
@@ -1242,6 +1341,9 @@ class BtcDcaSwingSupportTP(IStrategy):
         current_exit_rate: float,
         current_exit_profit: float,
         min_stake: Optional[float],
+        near_cycle_high: bool = True,
+        dev_sma200: float = float("nan"),
+        current_time: Optional[datetime] = None,
     ):
         """
         Partial profit taking.
@@ -1263,6 +1365,23 @@ class BtcDcaSwingSupportTP(IStrategy):
         last_tp_week = self._get_int(trade, "last_tp_week", 0)
         if last_tp_week == week_id:
             return None
+
+        # Gate 1: are we actually high in the cycle, or just locally
+        # stretched? Without this the exits cluster at the start of an
+        # uptrend, when every relative condition is easy to satisfy.
+        if self.tp_require_cycle_high.value and not near_cycle_high:
+            return None
+
+        # Gate 2: a young position clears the profit threshold far too
+        # easily, so there is nothing meaningful to realize yet.
+        min_weeks = int(self.tp_min_position_weeks.value)
+        if min_weeks > 0 and current_time is not None:
+            try:
+                age_days = (current_time - trade.open_date_utc).days
+            except Exception:
+                age_days = None
+            if age_days is not None and age_days < min_weeks * 7:
+                return None
 
         max_cycle = float(self.tp_max_cycle_fraction.value)
         if sold_cycle >= max_cycle:
@@ -1299,7 +1418,8 @@ class BtcDcaSwingSupportTP(IStrategy):
             if current_exit_profit < min_profit:
                 continue
 
-            fraction = min(raw_fraction, max_cycle - sold_cycle)
+            fraction = raw_fraction * self._tp_extension_scale(dev_sma200)
+            fraction = min(fraction, max_cycle - sold_cycle)
             if fraction <= 0:
                 continue
 
