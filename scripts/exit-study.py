@@ -73,7 +73,8 @@ def build(pair: str, start: str, end: str) -> pd.DataFrame:
 def simulate(slots: pd.DataFrame, weekly: float, mode: str, *,
              soft_dev=0.20, soft_rsi=70.0, soft_rsi_w=60.0, soft_profit=0.30,
              frac=0.15, max_cycle=0.35, gate=0.90,
-             drip_weeks=0, reenter_below_sma=False) -> dict:
+             drip_weeks=0, reenter_below_sma=False,
+             tiers=None, min_dev=None) -> dict:
     """
     mode: "hold"    never sell
           "partial" sell `frac` of the position per signal, max_cycle per cycle
@@ -111,8 +112,9 @@ def simulate(slots: pd.DataFrame, weekly: float, mode: str, *,
         if mode != "hold" and btc > 0 and np.isfinite(r.dev):
             avg = cost / btc if btc else 0.0
             profit = price / avg - 1 if avg else 0.0
+            dev_floor = soft_dev if min_dev is None else min_dev
             signal = (
-                r.dev > soft_dev and r.rsi > soft_rsi and r.rsi_w > soft_rsi_w
+                r.dev > dev_floor and r.rsi > soft_rsi and r.rsi_w > soft_rsi_w
                 and profit >= soft_profit
                 and (not np.isfinite(r.near_high) or r.near_high >= gate)
             )
@@ -130,7 +132,14 @@ def simulate(slots: pd.DataFrame, weekly: float, mode: str, *,
                         cash -= proceeds
                     btc = cost = 0.0            # start over
                 elif sold_cycle < max_cycle:
-                    f = min(frac, max_cycle - sold_cycle)
+                    f = frac
+                    if tiers:
+                        # deepest tier whose threshold the extension clears
+                        f = tiers[0][1]
+                        for dev_t, frac_t in tiers:
+                            if r.dev >= dev_t:
+                                f = frac_t
+                    f = min(f, max_cycle - sold_cycle)
                     amt = btc * f
                     proceeds = amt * price * (1 - FEE)
                     btc -= amt
@@ -169,11 +178,29 @@ def main(argv=None) -> int:
 
     variants = [
         ("plain DCA, never sells", dict(mode="hold")),
-        ("partial 15% per signal", dict(mode="partial")),
+        ("partial 5%,  cap 35%", dict(mode="partial", frac=0.05)),
+        ("partial 10%, cap 35%", dict(mode="partial", frac=0.10)),
+        ("partial 15%, cap 35%", dict(mode="partial", frac=0.15)),
+        ("partial 25%, cap 35%", dict(mode="partial", frac=0.25)),
+        ("partial 15%, cap 20%", dict(mode="partial", frac=0.15, max_cycle=0.20)),
+        ("partial 15%, cap 50%", dict(mode="partial", frac=0.15, max_cycle=0.50)),
+        ("partial 15%, cap 100%", dict(mode="partial", frac=0.15, max_cycle=1.00)),
+        ("tiered 10/20/40 by extension", dict(
+            mode="partial", max_cycle=0.50,
+            tiers=[(0.20, 0.10), (0.40, 0.20), (0.60, 0.40)])),
+        ("tiered 5/15/35 by extension", dict(
+            mode="partial", max_cycle=0.50,
+            tiers=[(0.20, 0.05), (0.40, 0.15), (0.60, 0.35)])),
+        ("mania only (dev>40%), 50%", dict(
+            mode="partial", frac=0.50, max_cycle=0.60, min_dev=0.40)),
+        ("no cycle-high gate, 15%", dict(mode="partial", frac=0.15, gate=0.0)),
         ("SELL ALL, bank the cash", dict(mode="full")),
+        ("SELL ALL, drip back 13w", dict(mode="full", drip_weeks=13)),
         ("SELL ALL, drip back 26w", dict(mode="full", drip_weeks=26)),
         ("SELL ALL, drip back 52w", dict(mode="full", drip_weeks=52)),
         ("SELL ALL, back in under SMA200", dict(mode="full", reenter_below_sma=True)),
+        ("SELL ALL, mania only (dev>40%)", dict(
+            mode="full", min_dev=0.40, reenter_below_sma=True)),
     ]
 
     print(f"\n{a.pair}  {a.start}..{a.end}   {len(slots)} weeks   "
