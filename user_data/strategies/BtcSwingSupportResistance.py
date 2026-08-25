@@ -23,6 +23,12 @@ contribution goes into a virtual reserve, and support buys spend from it.
 This strategy has no unconditional weekly market buy - it only buys at
 levels - so the reserve is the sole source of purchases.
 
+Measured on BTC/USDT 2019-2026 and BTC/EUR, the timeframe idea turns out
+to be ASYMMETRIC: weighting exits by timeframe significance is worth a
+lot (+30% once low-timeframe resistances are ignored), weighting entries
+by it is worth slightly less than nothing. The buy-side knobs therefore
+ship switched off - see the notes next to them.
+
 Kept deliberately separate from BtcDcaSwingSupportTP so the two can be
 backtested side by side.
 
@@ -115,6 +121,39 @@ class BtcSwingSupportResistance(IStrategy):
     buy_w_4h = DecimalParameter(0.05, 0.60, default=0.20, decimals=2, space="buy")
     buy_w_1d = DecimalParameter(0.10, 0.80, default=0.35, decimals=2, space="buy")
     buy_w_1w = DecimalParameter(0.20, 1.00, default=0.60, decimals=2, space="buy")
+
+    # ------------------------------------------------------------------
+    # BUY-SIDE FILTERS  (v3)
+    # ------------------------------------------------------------------
+    # MEASURED (v2): the sell side was fixed but the buy side still had
+    # the same disease - 1h and 4h supports made 553 of 666 buys, while
+    # the weekly support, which is supposed to carry the largest tranche,
+    # spent 465 quote in seven and a half years. Low timeframes drained
+    # the reserve before a significant level ever triggered.
+
+    # MEASURED (v3): both levers below DO redistribute volume toward the
+    # higher timeframes exactly as designed - the weekly support went from
+    # 18 buys / 818 quote to 48 buys / 2,953 quote - and the result got
+    # slightly WORSE, on both pairs. Waiting for a "significant" support
+    # in an uptrend means buying later and higher: buy VWAP rose from
+    # 27,602 to 29,154. Frequent small buys average better.
+    #
+    # So timeframe significance helps on the SELL side and hurts on the
+    # BUY side. Both default to off; kept as hyperopt knobs.
+
+    # Ignore supports below this rank: 1 = 1h, 2 = 4h, 3 = 1d, 4 = 1w.
+    buy_min_tf_rank = IntParameter(1, 4, default=1, space="buy", optimize=True)
+
+    # Ammunition floor: a level may only spend the reserve ABOVE this many
+    # weeks of contribution, so the weekly support always has something
+    # left to deploy. The weekly level itself may spend everything.
+    buy_use_reserve_floor = BooleanParameter(
+        default=False, space="buy", optimize=True
+    )
+    buy_floor_weeks_1h = IntParameter(0, 52, default=16, space="buy", optimize=True)
+    buy_floor_weeks_4h = IntParameter(0, 52, default=10, space="buy", optimize=True)
+    buy_floor_weeks_1d = IntParameter(0, 52, default=4, space="buy", optimize=True)
+    buy_floor_weeks_1w = IntParameter(0, 52, default=0, space="buy", optimize=True)
 
     sell_w_1h = DecimalParameter(0.01, 0.15, default=0.03, decimals=3, space="sell")
     sell_w_4h = DecimalParameter(0.01, 0.25, default=0.06, decimals=3, space="sell")
@@ -255,6 +294,13 @@ class BtcSwingSupportResistance(IStrategy):
 
     def _sell_weight(self, tf: str) -> float:
         return float(getattr(self, f"sell_w_{tf}").value)
+
+    def _reserve_floor(self, tf: str) -> float:
+        """Quote that a level of this timeframe must leave untouched."""
+        if not self.buy_use_reserve_floor.value:
+            return 0.0
+        weeks = int(getattr(self, f"buy_floor_weeks_{tf}").value)
+        return weeks * float(self.weekly_contribution)
 
     # ------------------------------------------------------------------
     # INFORMATIVE TIMEFRAMES
@@ -466,15 +512,19 @@ class BtcSwingSupportResistance(IStrategy):
                     return -float(stake), f"res_{tf}_{week_id}"
 
         # ---------------- buy at support ----------------
+        if buy_rank < int(self.buy_min_tf_rank.value):
+            buy_rank = 0
+
         if buy_rank > 0 and reserve > 0:
             tf = TIMEFRAMES[len(TIMEFRAMES) - buy_rank]
-            if self._get_int(trade, f"last_buy_{tf}", 0) != week_id:
+            spendable = max(0.0, reserve - self._reserve_floor(tf))
+            if self._get_int(trade, f"last_buy_{tf}", 0) != week_id and spendable > 0:
                 stake = min(
-                    reserve * self._buy_weight(tf), reserve, max_stake,
+                    reserve * self._buy_weight(tf), spendable, max_stake,
                     self._free_stake(),
                 )
                 if min_stake is not None and stake < min_stake:
-                    stake = min(reserve, max_stake, self._free_stake())
+                    stake = min(spendable, max_stake, self._free_stake())
                     if stake < min_stake:
                         stake = 0.0
                 if stake > 0:
@@ -482,8 +532,9 @@ class BtcSwingSupportResistance(IStrategy):
                     # A support touch re-arms the sell cycle.
                     self._set_if_changed(trade, "sold_cycle", 0.0)
                     logger.info(
-                        "%s: %s support - buying %.2f %s from a reserve of %.2f.",
-                        trade.pair, tf, stake, self._quote, reserve,
+                        "%s: %s support - buying %.2f %s "
+                        "(reserve %.2f, spendable %.2f).",
+                        trade.pair, tf, stake, self._quote, reserve, spendable,
                     )
                     return float(stake), f"sup_{tf}_{week_id}"
 
