@@ -44,17 +44,25 @@ Full cycle 2019-2026, 12,000 wallet:
     hybrid              32,556    17,017
     + this stop         32,302    16,894      5-6 stops in 7.5 years
 
-One-year bear windows, 2,000 wallet:
+All eight one-year windows, 2,000 wallet, stops in the n column:
 
-                          2022   last 12m
-    plain DCA            1,542      1,676
-    hybrid               1,543      1,675
-    + stop, sell 50%     1,543      1,678
-    + stop, sell 100%    1,543      1,683
+    window   phase           BTC     DCA     v4b    stop   n   st-DCA
+    2019     recovery       +94%   2,193   2,189   2,189   0       -4
+    2020     covid + bull  +303%   4,625   4,276   4,276   0     -349
+    2021     cycle top      +59%   2,027   2,064   2,047   1      +20
+    2022     full bear      -65%   1,542   1,543   1,543   1       +1
+    2023     recovery      +156%   2,728   2,725   2,693   1      -35
+    2024     bull to ATH   +120%   2,677   2,651   2,556   2     -121
+    2025     ATH then fade   -7%   1,828   1,827   1,849   2      +21
+    last12   drawdown       -46%   1,676   1,675   1,678   2       +2
+    sum                           19,295  18,950  18,830   9     -465
 
-In 2022 it fired ONCE and changed nothing - drawdown stayed 22.85%. In
-the last twelve months it fired twice for +7 on a 2,000 wallet, about
-+0.4%.
+Nine stops across eight years. The two down years it was built for -
+2022 and the last twelve months - it moved by +1 and +2 on a 2,000
+wallet, and the 2022 drawdown stayed at 22.85%. The gains it does show
+(+20 in 2021, +21 in 2025) come at the cycle top and the fade, not in
+the bear; the losses come in the bull years (-121 in 2024, -35 in 2023).
+Against v4b over all eight windows it is -120.
 
 The reason is the band itself, and it is a real design tension rather
 than a tuning problem. Requiring the position to sit within [-8%, +5%]
