@@ -22,7 +22,7 @@ import numpy as np
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "user_data" / "strategies"))
-from trendline_util import confirmed_pivots, fit_lines  # noqa: E402
+from trendline_util import confirmed_pivots, fit_channels, fit_lines  # noqa: E402
 
 
 def all_lines(idx, val, known, n_bars, *, tolerance, min_touches, lookback,
@@ -127,41 +127,24 @@ def main(argv=None) -> int:
         )
         print(f"{kind:<11} pivots {len(idx):>4}   lines {len(payload['lines'][kind]):>5}")
 
-    # ---- channels: the tunnel between a valid support and resistance ----
-    s_i, s_v, s_k = confirmed_pivots(lo, 2, 2, low=True)
-    r_i, r_v, r_k = confirmed_pivots(hi, 2, 2, low=False)
-    kw = dict(tolerance=a.tolerance, min_touches=a.min_touches, lookback=a.lookback)
-    sup, _ss, _st, _sm = fit_lines(s_i, s_v, s_k, n, want_support=True, **kw)
-    res, _rs, _rt, _rm = fit_lines(r_i, r_v, r_k, n, want_support=False, **kw)
-
-    band, breaks = [], []
-    cl = df["close"].to_numpy()
-    run, armed, start = 0, False, 0
-    for i in range(n):
-        u, d = res[i], sup[i]
-        ok = np.isfinite(u) and np.isfinite(d) and u > d
-        band.append([round(float(d), 2), round(float(u), 2)] if ok else None)
-        if not ok:
-            run, armed = 0, False
+    # ---- channels: ONE gradient, two rails, price contained between them ----
+    chans = fit_channels(
+        lo, hi, df["close"].to_numpy(),
+        tolerance=a.tolerance * 1.3, min_touches=2, lookback=10,
+        max_extend=90,
+    )
+    # Heavily overlapping channels say the same thing; keep the best of
+    # each cluster so the chart shows distinct structures.
+    chans.sort(key=lambda c: (-(c["touchLo"] + c["touchHi"]), -(c["x1"] - c["x0"])))
+    kept = []
+    for c in chans:
+        span = c["x1"] - c["x0"]
+        if any(min(c["x1"], k["x1"]) - max(c["x0"], k["x0"]) > span * 0.5
+               for k in kept):
             continue
-        if d <= cl[i] <= u:
-            run += 1
-            if run >= 10 and not armed:
-                armed, start = True, i
-        else:
-            if armed:
-                up = cl[i] > u * 1.01
-                dn = cl[i] < d * 0.99
-                if up or dn:
-                    breaks.append({"x": i, "y": round(float(cl[i]), 2),
-                                   "dir": "up" if up else "down", "start": start})
-                run, armed = 0, False
-            else:
-                run = 0
-    payload["band"] = band
-    payload["breaks"] = breaks
-    print(f"{'channel':<11} bars in a tunnel {sum(1 for b in band if b):>5}   "
-          f"breakouts {len(breaks):>4}")
+        kept.append(c)
+    payload["channels"] = kept
+    print(f"{'channels':<11} found {len(chans):>4}   distinct {len(kept):>4}")
 
     out = Path(a.out)
     out.parent.mkdir(parents=True, exist_ok=True)
