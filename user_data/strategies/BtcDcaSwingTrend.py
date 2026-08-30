@@ -37,6 +37,20 @@ contributions can be measured apart:
    selling low, which is the opposite of what the earlier measurements
    rewarded - what won was selling BEFORE the drop.
 
+WHY IT DOES NOT WORK
+--------------------
+The exit-size lever is redundant with the trigger it modulates. Take
+profit only fires when the market is overheated, and on those days the
+trend score is 2 in 97% of cases (4h+1d) or 85% (1d+1w). The multiplier
+is therefore almost always the same constant, which makes the whole
+"adaptation" equivalent to shrinking the take-profit fractions - there is
+nothing regime-dependent left in it. Scale-only runs with the two
+different trend definitions returned byte-identical results on both
+pairs, which is what put us onto this.
+
+For a trend filter to add anything it would have to gate a decision that
+can fire in BOTH regimes. The overheat exit cannot.
+
 CAUTION
 -------
 Regime switching is the easiest place in this whole project to fool
@@ -67,8 +81,24 @@ class BtcDcaSwingTrend(BtcDcaSwingHybrid):
     # ------------------------------------------------------------------
     # TREND DEFINITION
     # ------------------------------------------------------------------
+    # Which two timeframes make up the score.
+    #   False -> 4h + 1d   (the original: 4h EMA200 is only ~33 days, so
+    #                       half the signal was month-scale noise)
+    #   True  -> 1d + 1w   (structural: daily 50/200 plus weekly 20/50,
+    #                       the slowest read that still reacts in a cycle)
+    # MEASURED: the longer read is WORSE. 1d+1w sits in "mixed" 37% of the
+    # time against 20% for 4h+1d, so it rolls over 59 times instead of 40 -
+    # more false de-risking, not less. Regime exit 160.89% -> 149.04%.
+    trend_use_weekly = BooleanParameter(default=False, space="sell", optimize=True)
+
     trend_fast = IntParameter(20, 100, default=50, space="sell", optimize=True)
     trend_slow = IntParameter(100, 300, default=200, space="sell", optimize=True)
+
+    # Weekly EMAs, in WEEKS. 20/50 is roughly 5 months against a year -
+    # deliberately slower than the daily 200, otherwise the two legs say
+    # the same thing and the score is effectively binary.
+    trend_w_fast = IntParameter(5, 30, default=20, space="sell", optimize=True)
+    trend_w_slow = IntParameter(30, 80, default=50, space="sell", optimize=True)
 
     # ------------------------------------------------------------------
     # 1. TREND-SCALED EXIT SIZE
@@ -118,14 +148,38 @@ class BtcDcaSwingTrend(BtcDcaSwingHybrid):
         fast = dataframe["close"].ewm(span=int(self.trend_fast.value), adjust=False).mean()
         slow = dataframe["close"].ewm(span=int(self.trend_slow.value), adjust=False).mean()
         dataframe["trend_up"] = ((fast > slow) & (dataframe["close"] > fast)).astype("int")
+
+        # Weekly trend, resampled from this same daily frame. A real 1w
+        # informative reaches past the epoch at this startup and breaks on
+        # Windows - same reason the weekly levels are resampled.
+        weekly = (
+            dataframe.set_index("date")
+            .resample("W-MON", label="left", closed="left")
+            .agg({"close": "last"})
+            .dropna(subset=["close"])
+        )
+        wf = weekly["close"].ewm(span=int(self.trend_w_fast.value), adjust=False).mean()
+        ws = weekly["close"].ewm(span=int(self.trend_w_slow.value), adjust=False).mean()
+        weekly["up"] = (wf > ws).astype("int")
+
+        # completed weeks only
+        mapped = weekly[["up"]].shift(1).reindex(
+            dataframe["date"].to_numpy(), method="ffill"
+        )
+        dataframe["trend_up_w"] = mapped["up"].to_numpy()
         return dataframe
 
     def populate_indicators(self, dataframe: DataFrame, metadata: dict) -> DataFrame:
         dataframe = super().populate_indicators(dataframe, metadata)
 
         up_1d = dataframe.get("trend_up_1d")
-        up_4h = dataframe.get("trend_up_4h")
-        if up_1d is None or up_4h is None:
+        up_second = (
+            dataframe.get("trend_up_w_1d")
+            if self.trend_use_weekly.value
+            else dataframe.get("trend_up_4h")
+        )
+        up_4h = up_second
+        if up_1d is None or up_second is None:
             logger.error("Trend columns missing - trend adaptation is inactive.")
             dataframe["trend_score"] = 1
             dataframe["regime_rollover"] = 0
