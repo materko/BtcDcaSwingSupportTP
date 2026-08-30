@@ -264,3 +264,33 @@ def fit_channels(low, high, close, *, left=2, right=2, tolerance=0.02,
                     "confirmed": int(e),
                 })
     return out
+
+
+def channel_rails(channels, n_bars):
+    """
+    Per-bar rails from a set of channels.
+
+    A channel is only usable from the bar it was CONFIRMED on, never from
+    its anchor - the anchor sits in the past and using it would import
+    hindsight. Where several are live, the one with the most rail touches
+    wins, longest span breaking ties.
+
+    Returns (lower, upper) float arrays, NaN where no channel is live.
+    """
+    lower = np.full(n_bars, np.nan)
+    upper = np.full(n_bars, np.nan)
+    best = np.full(n_bars, -1.0)
+
+    for c in channels:
+        span = max(1, c["x1"] - c["x0"])
+        m_lo = (c["lo1"] - c["lo0"]) / span
+        m_hi = (c["hi1"] - c["hi0"]) / span
+        score = (c["touchLo"] + c["touchHi"]) * 1000 + span
+        for i in range(max(c["confirmed"], 0), min(c["x1"], n_bars - 1) + 1):
+            if score <= best[i]:
+                continue
+            k = i - c["x0"]
+            lower[i] = c["lo0"] + m_lo * k
+            upper[i] = c["hi0"] + m_hi * k
+            best[i] = score
+    return lower, upper
