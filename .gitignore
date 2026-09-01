@@ -42,3 +42,4 @@ user_data/strategies/*.json
 .DS_Store
 Thumbs.db
 user_data/hyperopt_run.log
+user_data/bt/
