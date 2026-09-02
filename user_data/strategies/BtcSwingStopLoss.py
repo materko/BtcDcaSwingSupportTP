@@ -194,13 +194,9 @@ class BtcSwingStopLoss(BtcDcaSwingHybrid):
                 except Exception:
                     amount = rate = 0.0
                 frac = float(self.sl_fraction.value)
-                if amount > 0 and rate > 0 and frac > 0:
-                    stake = amount * frac * rate
-                    rest = amount * (1 - frac) * rate
-                    ok = min_stake is None or (
-                        stake >= min_stake and (frac >= 1.0 or rest >= min_stake)
-                    )
-                    if ok:
+                stake = self._exit_stake(trade, frac, rate, min_stake)
+                if stake > 0:
+                    if True:
                         self._set_if_changed(trade, "last_sl_week", week_id)
                         logger.info(
                             "%s: confirmed trendline break at %.1f%% profit - "

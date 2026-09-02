@@ -56,6 +56,16 @@ MEASURED: THE FIRST VERSION SOLD ITSELF OUT OF BITCOIN
 Correct accounting (wallet - buys + sells + BTC x price), BTC/USDT
 2019-2026, 12,000 wallet:
 
+NOTE: every row below was measured BEFORE the exit-sizing bug was found
+(see _exit_stake in the parent). Partial exits were sold as a fraction
+of current VALUE rather than of the cost basis, so each one released
+fraction x (1 + profit) of the position instead of fraction. Re-measured
+with the fix, the default settings finish at 32,745 rather than 32,241,
+-6.9% against plain DCA rather than -8.3%. The ordering of the variants
+and every conclusion drawn from it are unchanged - the error inflated
+how much was sold, which made selling look worse than it was, and
+selling still measures negative after the correction.
+
     variant                              sells      BTC     value   vs DCA
     plain weekly DCA                         0   0.5316    35,158        -
     first version                          345   0.0161    13,438   -61.8%
@@ -184,6 +194,61 @@ in the down years (-42% in 2022), because being invested earlier is a
 bet on direction. The three rungs fired exactly in the two years the
 strategy did worst - averaging down made a losing entry cheaper, it did
 not make it a winning one.
+
+ONE BUY OF THE WHOLE WALLET, AND A STOP ON THE BROKEN TUNNEL
+-------------------------------------------------------------
+cr_stop_enable exits on a CONFIRMED break out of the channel - break the
+rail, return to it, take out the extreme the move turned back from. It
+is the one rule in this file that sells at a loss, and it is exempt from
+cr_sell_min_profit on purpose: a stop that waits for profit is not a
+stop. Turning it on retires "never sell at a loss"; the two cannot both
+hold.
+
+Set with a single tranche of the whole wallet (cr_ladder_tranche 1.0,
+cr_ladder_max_buys 1) the strategy is fully in or fully out: buy the
+lower rail with everything, stop out when the tunnel gives way, buy back
+in at the next rail.
+
+    BTC/USDT 2019-2026, 12,000 wallet
+    plain weekly DCA                           35,158
+    one buy + stop, 199 stops                  44,130   +25.5% vs DCA
+    the same entries, never stopping out      202,267
+
+It beats weekly DCA by a quarter, and that is the misleading number. Its
+own no-sell twin - identical entries, identical capital, no stops -
+finishes at 202,267. The stop cost 158,000, or -78.2%.
+
+That is what the signal measured before this was built. Forward return
+after a confirmed downside break, BTC/USDT 4h: +0.1% at 30 days, +3.2%
+at 90. Price rises after the trigger. A stop on a bottom marker sells
+the bottom and buys back higher, 199 times.
+
+AND IT MAKES THE DOWN YEARS WORSE, WHICH IS THE POINT OF A STOP
+---------------------------------------------------------------
+    window     BTC move  stops  strategy  plain DCA     edge
+    2019          +94%      22     3,834      2,193   +74.9%
+    2020         +303%      11     5,201      4,625   +12.5%
+    2021          +59%      40     1,166      2,027   -42.5%
+    2022          -65%      27       619      1,542   -59.9%
+    2023         +156%      17     3,749      2,728   +37.4%
+    2024         +120%      26     3,715      2,677   +38.8%
+    2025           -7%      38     1,516      1,828   -17.1%
+    last 12m      -46%      33     1,080      1,676   -35.6%
+    sum                           20,880     19,296    +8.2%
+
+The sum is positive and it is worth nothing. A stop exists to limit the
+damage in a falling market, and in the two worst years this one turned
+-65% into -69.6% and -46% into -46.7%, finishing 59.9% and 35.6% BELOW
+plain DCA. It fires most exactly where it helps least - 40 stops in
+2021, 38 in 2025, 33 in the last twelve months - because a choppy market
+breaks a 1h channel constantly, and every break is a round trip paying
+fees into a whipsaw.
+
+Where it wins is the clean trends, 2019 and 2023-2024, where it is
+simply fully invested and rarely triggered. That is the ladder's doing,
+not the stop's.
+
+Shipped off by default.
 """
 
 from __future__ import annotations
@@ -280,6 +345,22 @@ class BtcChannelRange(BtcDcaSwingHybrid):
     cr_ladder_drawdown = DecimalParameter(
         0.05, 0.50, default=0.15, decimals=2, space="buy", optimize=True
     )
+
+    # ------------------------------------------------------------------
+    # STOP OUT ON A CONFIRMED BREAK OF THE TUNNEL
+    # ------------------------------------------------------------------
+    # This is the one rule in the file that SELLS AT A LOSS, and it is
+    # deliberately exempt from cr_sell_min_profit. A stop that waits for
+    # profit is not a stop. The two rules cannot both hold, so turning
+    # this on retires "never sell at a loss".
+    cr_stop_enable = BooleanParameter(default=False, space="sell", optimize=True)
+    cr_stop_fraction = DecimalParameter(
+        0.10, 1.00, default=1.00, decimals=2, space="sell", optimize=True
+    )
+    # After stopping out, let the ladder buy back in at the next lower
+    # rail. Without this the strategy is a single one-shot trade and the
+    # stop simply ends it.
+    cr_stop_reenter = BooleanParameter(default=True, space="sell", optimize=True)
 
     # ------------------------------------------------------------------
     # AVERAGING DOWN AFTER A CONFIRMED BREAK
@@ -431,6 +512,19 @@ class BtcChannelRange(BtcDcaSwingHybrid):
     # ------------------------------------------------------------------
     # POSITION MANAGEMENT
     # ------------------------------------------------------------------
+    def _stop_slice(self, trade: Trade, rate: float,
+                    min_stake: Optional[float]) -> float:
+        """
+        The quote value to liquidate on a stop.
+
+        freqtrade cannot close a position from adjust_trade_position, so a
+        "full" stop leaves the exchange minimum behind as dust rather than
+        being silently rejected for leaving too little.
+        """
+        return self._exit_stake(
+            trade, float(self.cr_stop_fraction.value), rate, min_stake
+        )
+
     def _ladder_stake(self, trade: Trade, profit: float,
                       min_stake: Optional[float], max_stake: float) -> float:
         """
@@ -519,24 +613,36 @@ class BtcChannelRange(BtcDcaSwingHybrid):
             dev = float("nan")
         cooldown = int(self.cr_cooldown_hours.value)
 
+        # ---- STOP: the tunnel gave way, get out at whatever it costs ----
+        if (self.cr_stop_enable.value
+                and bool(last.get("cr_break_conf", 0))
+                and self._cooled(trade, "cr_last_stop", current_time, cooldown)):
+            stake = self._stop_slice(trade, current_exit_rate, min_stake)
+            if stake > 0:
+                self._stamp(trade, "cr_last_stop", current_time)
+                logger.info(
+                    "%s: confirmed break out of the tunnel at %.1f%% - "
+                    "stopping out %.2f %s.",
+                    trade.pair, current_exit_profit * 100, stake,
+                    self._quote_currency,
+                )
+                return -stake, f"cr_stop_{self._week_id(current_time)}"
+
         # ---- SELL at the upper rail, never at a loss ----
         if (bool(last.get("cr_at_high_conf", 0))
                 and current_exit_profit >= float(self.cr_sell_min_profit.value)
                 and self._cooled(trade, "cr_last_sell", current_time, cooldown)):
-            amount = float(trade.amount)
             rate = float(current_exit_rate or 0.0)
             frac = float(self.cr_sell_fraction.value)
-            if amount > 0 and rate > 0:
-                stake = amount * frac * rate
-                rest = amount * (1 - frac) * rate
-                if min_stake is None or (stake >= min_stake and rest >= min_stake):
-                    self._stamp(trade, "cr_last_sell", current_time)
-                    logger.info(
-                        "%s: upper rail at +%.1f%% profit - selling %.0f%% (%.2f %s).",
-                        trade.pair, current_exit_profit * 100, frac * 100,
-                        stake, self._quote_currency,
-                    )
-                    return -float(stake), f"cr_hi_{self._week_id(current_time)}"
+            stake = self._exit_stake(trade, frac, rate, min_stake)
+            if stake > 0:
+                self._stamp(trade, "cr_last_sell", current_time)
+                logger.info(
+                    "%s: upper rail at +%.1f%% profit - selling %.0f%% (%.2f %s).",
+                    trade.pair, current_exit_profit * 100, frac * 100,
+                    stake, self._quote_currency,
+                )
+                return -float(stake), f"cr_hi_{self._week_id(current_time)}"
 
         if reserve <= 0:
             return None
@@ -618,6 +724,22 @@ class BtcChannelRange(BtcDcaSwingHybrid):
                 ),
             )
             return
+        if order.ft_order_side == trade.exit_side and tag.startswith("cr_stop_"):
+            try:
+                fee = float(trade.fee_close or 0.0)
+            except (TypeError, ValueError):
+                fee = 0.0
+            net = max(0.0, self._filled_quote_value(order) * (1 - max(0.0, fee)))
+            # A stop is capital preservation: everything back to the
+            # reserve, and the ladder is rearmed so the next lower rail
+            # can put it to work again.
+            self._store_cash(trade, reserve=self._get_reserve(trade) + net)
+            if self.cr_stop_reenter.value:
+                self._set_if_changed(trade, "cr_rungs", 0)
+                self._set_if_changed(trade, "cr_break_at", 0)
+                logger.info("%s: stopped out, ladder rearmed.", pair)
+            return
+
         if order.ft_order_side == trade.exit_side and tag.startswith("cr_hi_"):
             try:
                 fee = float(trade.fee_close or 0.0)

@@ -554,6 +554,54 @@ class BtcDcaSwingSupportTP(IStrategy):
             fee = 0.0
         return max(0.0, gross * (1.0 - max(0.0, fee)))
 
+    def _exit_stake(self, trade: Trade, fraction: float, rate: float,
+                    min_stake: Optional[float]) -> float:
+        """
+        The quote value to return from adjust_trade_position in order to
+        sell `fraction` of the POSITION. 0.0 when it cannot be executed.
+
+        This is not the same as the fraction's market value, and getting
+        it wrong is silent. Freqtrade converts a negative stake back into
+        coins with
+
+            amount = stake * trade.amount / trade.stake_amount
+                                        (backtesting.py, _get_adjust_trade)
+
+        - it divides by the AVERAGE ENTRY rate, not the current one. So
+        the stake handed back has to be a fraction of the COST BASIS.
+        Sizing it off the current value, `trade.amount * fraction * rate`,
+        actually sells
+
+            fraction * (1 + profit)
+
+        of the coins: 9% instead of 6% at a +50% profit, 24% at +300%, and
+        above 1/fraction it asks for more than the position holds, which
+        freqtrade rejects without an error - the exit simply never
+        happens. That was the bug behind 195 of 199 stop-outs silently
+        failing to fill.
+        """
+        try:
+            amount = float(trade.amount)
+            basis = float(trade.stake_amount)
+        except (TypeError, ValueError):
+            return 0.0
+        frac = min(max(float(fraction), 0.0), 1.0)
+        if amount <= 0 or basis <= 0 or not rate or rate <= 0 or frac <= 0:
+            return 0.0
+
+        # Freqtrade refuses an exit that would leave dust behind, so trim
+        # the fraction until the remainder clears the exchange minimum
+        # with a little room for rounding.
+        if min_stake is not None:
+            keep = min_stake * 1.02
+            if amount * (1 - frac) * rate < keep:
+                frac = 1.0 - keep / (amount * rate)
+            if frac <= 0:
+                return 0.0
+            if basis * frac < min_stake:
+                return 0.0
+        return float(basis * frac)
+
     def _spent_quote(self, trade: Trade, order: Order) -> float:
         """
         EURC actually spent on a buy.
@@ -1349,12 +1397,18 @@ class BtcDcaSwingSupportTP(IStrategy):
         Partial profit taking.
 
         Three fixes vs. the original:
-        1. The sold fraction is a fraction of the POSITION (trade.amount),
-           not of the cost basis. Selling `0.15 * stake_amount` EURC at a
-           +50% profit only released ~10% of the coins, so the "max 35% per
-           cycle" cap was being tracked in the wrong unit - and drifted
-           further with every partial exit, because Freqtrade shrinks
-           `stake_amount` after each one.
+        1. The sold fraction is a fraction of the POSITION, sized through
+           _exit_stake().
+
+           An earlier version of this comment claimed that returning
+           `0.15 * stake_amount` released only ~10% of the coins at a +50%
+           profit, and sized the exit off the current market value to
+           "fix" it. That claim was wrong and was never checked against
+           freqtrade: the conversion divides by the average entry rate, so
+           a stake of 0.15 * stake_amount releases exactly 15% of the
+           coins at any profit. Sizing off market value is what actually
+           broke it, selling fraction * (1 + profit) of the position and
+           silently failing altogether once that exceeded 100%.
         2. `last_tp_week` / `tp_cycle_sold` are only committed once the exit
            order actually FILLS, so a cancelled order no longer blocks the
            whole week while selling nothing.
@@ -1423,17 +1477,9 @@ class BtcDcaSwingSupportTP(IStrategy):
             if fraction <= 0:
                 continue
 
-            sell_amount = position_amount * fraction
-            stake_to_sell = sell_amount * rate
-            remaining_value = (position_amount - sell_amount) * rate
-
-            if min_stake is not None:
-                if stake_to_sell < min_stake:
-                    continue
-                # Freqtrade rejects partial exits that would leave a dust
-                # position behind.
-                if remaining_value < min_stake:
-                    continue
+            stake_to_sell = self._exit_stake(trade, fraction, rate, min_stake)
+            if stake_to_sell <= 0:
+                continue
 
             self._set_if_changed(trade, "tp_planned_fraction", float(fraction))
             self._set_if_changed(trade, "tp_planned_week", week_id)

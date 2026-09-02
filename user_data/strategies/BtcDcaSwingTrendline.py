@@ -207,9 +207,8 @@ class BtcDcaSwingTrendline(BtcDcaSwingHybrid):
             self.tl_break_exit_fraction.value if use_break
             else self.tl_touch_sell_fraction.value
         )
-        stake = amount * frac * rate
-        remaining = amount * (1 - frac) * rate
-        if min_stake is not None and (stake < min_stake or remaining < min_stake):
+        stake = self._exit_stake(trade, frac, rate, min_stake)
+        if stake <= 0:
             return None
 
         self._set_if_changed(trade, "last_tl_sell_week", week_id)

@@ -175,11 +175,8 @@ class BtcDcaSwingChannel(BtcDcaSwingHybrid):
             return None
         if amount <= 0 or rate <= 0 or frac <= 0:
             return None
-        stake = amount * frac * rate
-        rest = amount * (1 - frac) * rate
-        if min_stake is not None and (stake < min_stake or rest < min_stake):
-            return None
-        return float(stake)
+        stake = self._exit_stake(trade, frac, rate, min_stake)
+        return float(stake) if stake > 0 else None
 
     # ------------------------------------------------------------------
     # POSITION MANAGEMENT

@@ -275,10 +275,8 @@ class BtcDcaSwingTrend(BtcDcaSwingHybrid):
             return None
 
         frac = float(self.regime_exit_fraction.value)
-        sell_amount = amount * frac
-        stake = sell_amount * rate
-        remaining = (amount - sell_amount) * rate
-        if min_stake is not None and (stake < min_stake or remaining < min_stake):
+        stake = self._exit_stake(trade, frac, rate, min_stake)
+        if stake <= 0:
             return None
 
         self._set_if_changed(trade, "last_regime_exit_week", week_id)
