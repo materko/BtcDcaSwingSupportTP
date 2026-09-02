@@ -106,6 +106,84 @@ Where it genuinely helps is flat and falling markets - and there the
 help is +0.1% to +0.5% on a 2,000 wallet, which is noise. Shipped with
 the measured settings and documented as a negative, like everything
 else in this project that was tested honestly.
+
+SIZING FROM THE WALLET, AND THE THREE-TRANCHE LADDER
+-----------------------------------------------------
+Two ways to stop sizing off the reserve, both off by default because
+both change what is being measured.
+
+cr_wallet_ratio sizes every buy as a fraction of the wallet - of the
+cash still free, or of the starting balance if cr_wallet_fixed is set.
+cr_ladder_enable splits the wallet into cr_ladder_max_buys equal
+tranches and makes no more buys than that: the first fires on an
+ordinary rail touch, the rest only once the position is underwater by
+cr_ladder_drawdown per tranche already taken.
+
+BEWARE WHAT THESE NUMBERS ACTUALLY MEASURE
+-------------------------------------------
+Sizing off the wallet puts capital into the market years earlier than a
+weekly contribution does. Over 2019-2026 BTC/USDT rose 16x, so pace
+alone dominates anything the channel signal contributes:
+
+    plain weekly DCA (deploys 10,270 of 12,000 over 7.5y)     35,158
+    lump sum on day one                                      203,740
+
+Against the DCA row, wallet sizing looks spectacular - +619% for the
+fixed 30% variant. Against the lump-sum row it is ordinary. Neither
+comparison says anything about the signal, which is why
+scripts/no-sell-twin.py exists: it replays a variant's OWN buys, at its
+own times and sizes, funded by the same wallet, and never sells.
+
+    variant             sells  strategy   no-sell twin   selling
+    reserve-sized         183    32,241        72,910*    -55.8%
+    5% of free cash       220    96,522       182,777*    -47.2%
+    10% of free cash      200   124,191       203,638*    -39.0%
+    30% of free cash      184   173,662       212,147*    -18.1%
+    30% fixed             228   252,887       212,378*    +19.1%
+    ladder, 3 x 33%        43    13,971        78,052     -82.1%
+    ladder, no selling      5    54,206        78,052     -30.6%
+
+    * the twin ran out of cash: those buys were only affordable because
+      the strategy sold first, so the twin cannot make all of them and
+      its value is an upper bound.
+
+Every row but one says the same thing the rest of this project says:
+the selling destroys value. The exception, 30% fixed at +19.1%, did NOT
+replicate - on BTC/EUR the same settings measured -1.2% against their
+twin and finished below a lump sum (65,116 against 70,186). One pair,
+one path, not an edge.
+
+THE LADDER NEEDS A DRAWDOWN THAT NEVER CAME
+--------------------------------------------
+Over the full cycle the ladder spent one tranche and sat on the other
+two for 7.5 years. Rung 1 filled on 2019-01-16 at 3,577 and price never
+came back more than 6% below that, so a gate at -15% could not fire.
+That is not a defect in the rules, it is what an entry at the start of a
+16x advance does to any averaging-down reserve.
+
+Over one-year windows the ladder behaves as designed - three rungs in
+2022 and in the last twelve months, one in the quiet bull years - and
+the result is still governed by direction, not by the averaging:
+
+    window     BTC move  rungs  ladder+sell  ladder+hold  plain DCA
+    2019          +94%      1         2,322        2,687      2,193
+    2020         +303%      2         2,483        6,390      4,625
+    2021          +59%      1         2,362        2,334      2,027
+    2022          -65%      3         1,016          893      1,542
+    2023         +156%      1         2,329        3,046      2,728
+    2024         +120%      1         2,324        2,805      2,677
+    2025           -7%      2         2,205        1,913      1,828
+    last 12m      -46%      3         1,337        1,337      1,676
+    sum                              16,378       21,405     19,296
+                                      -15.1%       +10.9%          -
+
+Holding beats selling by 5,027 on a 2,000 wallet, which is the same
+finding again. And the ladder's +10.9% over DCA is not skill: it wins
+biggest in the biggest up year (+38% in the +303% one) and loses worst
+in the down years (-42% in 2022), because being invested earlier is a
+bet on direction. The three rungs fired exactly in the two years the
+strategy did worst - averaging down made a losing entry cheaper, it did
+not make it a winning one.
 """
 
 from __future__ import annotations
@@ -167,6 +245,43 @@ class BtcChannelRange(BtcDcaSwingHybrid):
     cr_cooldown_hours = IntParameter(6, 336, default=48, space="buy", optimize=True)
 
     # ------------------------------------------------------------------
+    # SIZING FROM THE WALLET INSTEAD OF THE RESERVE
+    # ------------------------------------------------------------------
+    # The reserve only ever holds what the weekly contribution has put
+    # into it, so early buys are tiny and most of the wallet sits idle for
+    # years. Set this above zero to size every buy off the wallet instead;
+    # 0.0 keeps the reserve behaviour the measured numbers were taken on.
+    #
+    # Every buy is then the SAME fraction, rail buys and averaging-down
+    # alike - cr_buy_ratio and the cr_rebuy_ratio_* are not consulted.
+    cr_wallet_ratio = DecimalParameter(
+        0.00, 0.50, default=0.00, decimals=2, space="buy", optimize=True
+    )
+    # False: a fraction of the cash still free, so it decays and never
+    # runs out. True: a fraction of the STARTING wallet, a fixed amount
+    # that empties the account after a handful of buys.
+    cr_wallet_fixed = BooleanParameter(default=False, space="buy", optimize=True)
+
+    # ------------------------------------------------------------------
+    # THE THREE-TRANCHE LADDER
+    # ------------------------------------------------------------------
+    # Split the wallet into three equal buys and never make a fourth.
+    # The first is the working tranche; the other two are held back for
+    # the case the position goes badly underwater and the entry needs
+    # averaging down. This overrides every other sizing rule when on.
+    cr_ladder_enable = BooleanParameter(default=False, space="buy", optimize=True)
+    cr_ladder_tranche = DecimalParameter(
+        0.10, 0.50, default=0.33, decimals=2, space="buy", optimize=True
+    )
+    cr_ladder_max_buys = IntParameter(1, 6, default=3, space="buy", optimize=True)
+    # How far underwater before the next tranche is released. Tranche 2
+    # needs this much, tranche 3 twice as much - "cena isla velmi dole",
+    # not an ordinary dip.
+    cr_ladder_drawdown = DecimalParameter(
+        0.05, 0.50, default=0.15, decimals=2, space="buy", optimize=True
+    )
+
+    # ------------------------------------------------------------------
     # AVERAGING DOWN AFTER A CONFIRMED BREAK
     # ------------------------------------------------------------------
     cr_rebuy_enable = BooleanParameter(default=True, space="buy", optimize=True)
@@ -203,6 +318,16 @@ class BtcChannelRange(BtcDcaSwingHybrid):
         # range trade earns goes back to the reserve to be redeployed at
         # the next lower rail.
         self.tp_profit_bank_ratio.value = 0.0
+
+        # Basis for the fixed wallet-sizing mode. dry_run_wallet is the
+        # starting capital in backtest and dry run; live has no such
+        # number, so fall back to whatever is actually on the exchange.
+        try:
+            self._start_wallet = float(self.config.get("dry_run_wallet") or 0.0)
+        except (TypeError, ValueError):
+            self._start_wallet = 0.0
+        if self._start_wallet <= 0:
+            self._start_wallet = self._free_stake()
         logger.info(
             "%s channel range: whole %.2f %s weekly contribution goes to the "
             "reserve, cooldown %dh, never selling below +%.1f%%.",
@@ -306,6 +431,65 @@ class BtcChannelRange(BtcDcaSwingHybrid):
     # ------------------------------------------------------------------
     # POSITION MANAGEMENT
     # ------------------------------------------------------------------
+    def _ladder_stake(self, trade: Trade, profit: float,
+                      min_stake: Optional[float], max_stake: float) -> float:
+        """
+        One rung of the three-tranche ladder, or 0.0 if none is due.
+
+        Rung 1 is the working tranche and fires on the ordinary rail
+        signal. Rungs 2 and 3 are the reserve against a bad entry: they
+        need the position to be underwater by cr_ladder_drawdown for each
+        rung already taken, and nothing else.
+
+        An earlier version also demanded a confirmed break out of the
+        channel and a touch of a 4h or 1d support before releasing them.
+        That conjunction fired ZERO times in 7.5 years - the ladder spent
+        one third of the wallet and sat on the other two thirds for the
+        whole backtest. The spec is "price went very low and the entry
+        needs averaging", which is a drawdown condition on its own.
+        """
+        done = self._get_int(trade, "cr_rungs", 0)
+        if done >= int(self.cr_ladder_max_buys.value):
+            return 0.0
+        if done > 0:
+            needed = -abs(float(self.cr_ladder_drawdown.value)) * done
+            if not (profit <= needed):
+                return 0.0
+
+        basis = self._start_wallet
+        if not np.isfinite(basis) or basis <= 0:
+            return 0.0
+        stake = min(basis * float(self.cr_ladder_tranche.value),
+                    max_stake, self._free_stake())
+        if min_stake is not None and stake < min_stake:
+            return 0.0
+        return float(stake)
+
+    def _range_tranche(self, reserve: float, ratio: float, dev: float,
+                       min_stake: Optional[float], max_stake: float) -> float:
+        """
+        Size one buy, from the virtual reserve or from the wallet.
+
+        Wallet mode ignores `ratio` on purpose: the point of it is that
+        every buy is the same fraction of the wallet.
+        """
+        w = float(self.cr_wallet_ratio.value)
+        if w <= 0:
+            return self._tranche(reserve, ratio, dev, min_stake, max_stake)
+
+        if self.cr_wallet_fixed.value:
+            basis = self._start_wallet
+        else:
+            basis = self._free_stake()
+        if not np.isfinite(basis) or basis <= 0:
+            return 0.0
+
+        stake = min(basis * w * self._discount_multiplier(dev),
+                    max_stake, self._free_stake())
+        if min_stake is not None and stake < min_stake:
+            return 0.0
+        return float(stake)
+
     def adjust_trade_position(self, trade: Trade, current_time: datetime,
                               current_rate: float, current_profit: float,
                               min_stake: Optional[float], max_stake: float,
@@ -373,9 +557,14 @@ class BtcChannelRange(BtcDcaSwingHybrid):
                               ("4h", self.cr_rebuy_ratio_4h)):
                 if not bool(last.get(f"cr_sup_{tf}_conf", 0)):
                     continue
-                stake = self._tranche(
-                    reserve, float(ratio.value), dev, min_stake, max_stake
-                )
+                if self.cr_ladder_enable.value:
+                    stake = self._ladder_stake(
+                        trade, current_exit_profit, min_stake, max_stake
+                    )
+                else:
+                    stake = self._range_tranche(
+                        reserve, float(ratio.value), dev, min_stake, max_stake
+                    )
                 if stake > 0:
                     self._stamp(trade, "cr_last_rebuy", current_time)
                     self._set_if_changed(trade, "cr_break_at", 0)
@@ -389,9 +578,14 @@ class BtcChannelRange(BtcDcaSwingHybrid):
         # ---- BUY at the lower rail ----
         if (bool(last.get("cr_at_low_conf", 0))
                 and self._cooled(trade, "cr_last_buy", current_time, cooldown)):
-            stake = self._tranche(
-                reserve, float(self.cr_buy_ratio.value), dev, min_stake, max_stake
-            )
+            if self.cr_ladder_enable.value:
+                stake = self._ladder_stake(
+                    trade, current_exit_profit, min_stake, max_stake
+                )
+            else:
+                stake = self._range_tranche(
+                    reserve, float(self.cr_buy_ratio.value), dev, min_stake, max_stake
+                )
             if stake > 0:
                 self._stamp(trade, "cr_last_buy", current_time)
                 logger.info("%s: lower rail - buying %.2f %s.",
@@ -409,9 +603,19 @@ class BtcChannelRange(BtcDcaSwingHybrid):
         if order.ft_order_side == trade.entry_side and (
             tag.startswith("cr_lo_") or tag.startswith("cr_re")
         ):
+            if self.cr_ladder_enable.value:
+                rungs = self._get_int(trade, "cr_rungs", 0) + 1
+                self._set_if_changed(trade, "cr_rungs", rungs)
+                logger.info(
+                    "%s: ladder rung %d of %d filled.", pair, rungs,
+                    int(self.cr_ladder_max_buys.value),
+                )
             self._store_cash(
                 trade,
-                reserve=self._get_reserve(trade) - self._spent_quote(trade, order),
+                reserve=max(
+                    0.0,
+                    self._get_reserve(trade) - self._spent_quote(trade, order),
+                ),
             )
             return
         if order.ft_order_side == trade.exit_side and tag.startswith("cr_hi_"):
