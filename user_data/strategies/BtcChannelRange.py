@@ -249,6 +249,75 @@ simply fully invested and rarely triggered. That is the ladder's doing,
 not the stop's.
 
 Shipped off by default.
+
+THE SAME RULES ON 1h, 4h AND 1d
+--------------------------------
+The channel is fitted on the base frame, so changing the base changes
+everything. Run with --timeframe: the config's "timeframe" key overrides
+the class attribute and will silently keep you on 1h otherwise.
+
+Two things in the parent assume an intraday base and break on 1d. The
+@informative("4h") is lower than the base and freqtrade refuses it -
+shadow populate_indicators_4h WITHOUT the decorator to deregister it. And
+a daily candle is stamped 00:00 UTC, so the parent's "Monday from 10:00
+local" entry window never matches and the strategy makes no trades at
+all; buy_hour_local has to drop to 0.
+
+    BTC/USDT 2019-2026, 12,000 wallet, one buy of the whole wallet plus
+    the confirmed-break stop:
+
+    base   stops   deployed    value   vs DCA   vs its no-sell twin
+    1h       199  2,387,486   44,130   +25.5%        -78.2%
+    4h        57    696,682  103,475  +194.3%        -48.7%
+    1d         1     24,024  240,022  +582.7%        +23.6%
+
+    the same, over eight one-year windows, 2,000 wallet:
+
+    window     BTC move       1h       4h       1d   plain DCA
+    2019          +94%     3,834    5,378    3,699       2,193
+    2020         +303%     5,201    5,932    6,217       4,625
+    2021          +59%     1,166    3,536    2,990       2,027
+    2022          -65%       619      699      854       1,542
+    2023         +156%     3,749    4,375    5,064       2,728
+    2024         +120%     3,715    3,762    4,158       2,677
+    2025           -7%     1,516    1,894    1,810       1,828
+    last 12m      -46%     1,080    1,488    1,164       1,676
+    sum                   20,880   27,064   25,956      19,296
+                           +8.2%   +40.3%   +34.5%           -
+
+4h IS THE REAL IMPROVEMENT; 1d IS BUY-AND-HOLD WEARING A STOP
+--------------------------------------------------------------
+Going from 1h to 4h cuts the stops from 199 to 57 and more than doubles
+the result, exactly as the whipsaw explanation predicts: a 1h channel
+with a 5% median width and a 3-day median span breaks constantly in a
+choppy market, and each break is a round trip paying fees into noise.
+2021 shows it cleanest - 40 stops on 1h against 4, and 1,166 against
+3,536.
+
+The daily column looks better still on the full cycle and it is not a
+better strategy. The stop fires ZERO times in seven of the eight windows
+and once in the eighth; over the whole cycle it fires once. Cr1dStop is
+not a stop-loss strategy, it is "buy the whole wallet at the first daily
+lower rail and hold", and its 240,022 is a lump sum bought at a good
+moment in January 2019 - the lump-sum reference on the same data is
+203,740. Its +23.6% over its own twin rests on 34 exits, of which one is
+the stop and the rest are the parent's take-profit, on a sample of a
+single path.
+
+So the ordering across timeframes is the same monotone result this
+project keeps producing, in a new guise: the less the strategy does, the
+better it does. 1h trades hardest and finishes worst, 4h trades less and
+finishes better, 1d barely trades and finishes best, and the thing that
+beats all three is holding what you bought. Against its own no-sell twin
+the stop is -78.2% on 1h and -48.7% on 4h; the timeframe only decides how
+much it costs.
+
+And all three still lose 2022 badly - -44.6% to -59.9% against plain DCA
+in the year a stop is supposed to earn its keep.
+
+The range variant (no ladder, no stop) moves the other way and stays
+flat throughout: -6.9% on 1h, -5.0% on 4h, -10.1% on 1d against plain
+DCA. Nothing there depends on the timeframe either.
 """
 
 from __future__ import annotations
